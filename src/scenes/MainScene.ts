@@ -36,6 +36,8 @@ import {
 
 const TILE = 16;
 const WALK_SPEED = 110;
+/** Speed while the Shift key is held down. */
+const SPRINT_SPEED = 180;
 const JUMP_SPEED = 330;
 /** Used by the physics in the side view and by the jump in the top-down view. */
 export const GRAVITY = 900;
@@ -50,6 +52,8 @@ const JUMP_BUFFER = 100;
 /** How much larger the player looks at the top of a jump in the top-down view. */
 const JUMP_GROWTH = 0.25;
 const JUMP_HEIGHT = JUMP_SPEED ** 2 / (2 * GRAVITY);
+/** The second jump in the air is as strong as the first. */
+const DOUBLE_JUMP_HEIGHT = 2 * JUMP_HEIGHT;
 
 const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
@@ -87,6 +91,29 @@ const FLOOR_COLOR = 0x000000;
 const MOUND_GRASS_GAPS = 0.35;
 /** Opacity of a platform while the player is hidden behind or under the platform. */
 const PLATFORM_SEE_THROUGH = 0.5;
+/** How long a platform takes to appear or disappear in the top-down view (milliseconds). */
+const PLATFORM_FADE_TIME = 200;
+/**
+ * Upward speed at which the high platforms start to appear during a jump. The speed is just above
+ * zero, so that the platforms are visible at the top of the jump, in time for a double jump.
+ */
+const REVEAL_SPEED = 150;
+/** How far above a platform a double jump has to reach before the platform appears, in pixels. */
+const REVEAL_MARGIN = 8;
+/** Widest gap that the player can jump across to a higher platform, in pixels. */
+const PLATFORM_REACH = 60;
+/** Clumps of dirt and grass around the foot of a mound, for each tile of its width. */
+const FOOT_DIRT_PER_TILE = 5;
+const FOOT_GRASS_PER_TILE = 0.7;
+/**
+ * Average heaps of dirt on each side of a mound, before they are made uneven. `x` is the distance from the end
+ * of the mound in pixels. `height` is compared to the wall.
+ */
+const MOUND_HEAPS = [
+  { x: 11, offset: 4, radius: 13, height: 0.5 },
+  { x: -3, offset: 4, radius: 15, height: 0.75 },
+  { x: -16, offset: 7, radius: 12, height: 0.4 },
+];
 /** How far pits, mounds and platforms outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
 /** Color of the pit wall at the rim: the orange of the distant hills in the side view. */
@@ -177,6 +204,10 @@ export class MainScene extends Phaser.Scene {
   /** Height of the feet above the top-down floor, in side-view pixels. */
   private height = 0;
   private climbSpeed = 0;
+  /** The mound or platform that the player stands on, or stood on before the current jump. */
+  private standingOn?: Mound | Platform;
+  /** Platforms up to this height appear, because a double jump in the current jump reaches them. */
+  private revealedHeight = 0;
   private jumpScale = 1;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
@@ -213,6 +244,8 @@ export class MainScene extends Phaser.Scene {
   private view: View = 'side';
   private lastOnGround = -Infinity;
   private lastJumpPress = -Infinity;
+  /** Whether the player can still jump once more in the air. */
+  private canDoubleJump = true;
 
   constructor() {
     super('MainScene');
@@ -262,6 +295,8 @@ export class MainScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    // The legs keep up with the speed.
+    this.player.anims.timeScale = this.moveSpeed / WALK_SPEED;
     if (this.view === 'side') {
       this.updateSideView(time);
     } else if (this.view === 'topDown') {
@@ -289,15 +324,21 @@ export class MainScene extends Phaser.Scene {
     return this.cursors[direction].isDown || this.wasd[direction].isDown;
   }
 
+  /** Walking speed, or sprinting speed while the Shift key is held down. */
+  private get moveSpeed(): number {
+    return this.cursors.shift.isDown ? SPRINT_SPEED : WALK_SPEED;
+  }
+
   private updateSideView(time: number): void {
     const body = this.player.body;
     const onGround = body.blocked.down;
 
     const direction = this.horizontalInput();
-    this.player.setVelocityX(direction * WALK_SPEED);
+    this.player.setVelocityX(direction * this.moveSpeed);
 
     if (onGround) {
       this.lastOnGround = time;
+      this.canDoubleJump = true;
     }
     // Check every key, because JustDown also clears the key press.
     const jumpPresses = this.jumpKeys.filter((key) => Phaser.Input.Keyboard.JustDown(key));
@@ -308,6 +349,10 @@ export class MainScene extends Phaser.Scene {
       this.player.setVelocityY(-JUMP_SPEED);
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
+    } else if (jumpPresses.length > 0 && this.canDoubleJump) {
+      this.player.setVelocityY(-JUMP_SPEED);
+      this.lastJumpPress = -Infinity;
+      this.canDoubleJump = false;
     } else if (!this.jumpKeys.some((key) => key.isDown) && body.velocity.y < -SHORT_JUMP_SPEED) {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
     }
@@ -334,7 +379,7 @@ export class MainScene extends Phaser.Scene {
   private updateTopDownView(time: number, seconds: number): void {
     const x = this.horizontalInput();
     const y = Number(this.isHeld('down')) - Number(this.isHeld('up'));
-    const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(WALK_SPEED);
+    const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(this.moveSpeed);
     this.player.setVelocity(velocity.x, velocity.y);
 
     this.keepOffMounds();
@@ -345,7 +390,7 @@ export class MainScene extends Phaser.Scene {
       this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
     }
     this.sortPlayerByFeet();
-    this.fadePlatforms();
+    this.fadePlatforms(seconds);
 
     const { center } = this.player.body;
     const pit = this.pits.find((candidate) => this.isInsidePit(candidate, center.x, center.y));
@@ -358,17 +403,26 @@ export class MainScene extends Phaser.Scene {
   private updateTopDownJump(time: number, seconds: number): boolean {
     // The other jump keys walk up the map in this view.
     const { space } = this.cursors;
-    const support = this.elevationOf(this.ledgeBelowPlayer());
+    const ledge = this.ledgeBelowPlayer();
+    const support = this.elevationOf(ledge);
     if (this.height <= support && this.climbSpeed <= 0) {
       this.lastOnGround = time;
+      this.standingOn = ledge;
+      this.revealedHeight = 0;
+      this.canDoubleJump = true;
     }
-    if (Phaser.Input.Keyboard.JustDown(space)) {
+    const isJumpPressed = Phaser.Input.Keyboard.JustDown(space);
+    if (isJumpPressed) {
       this.lastJumpPress = time;
     }
     if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
       this.climbSpeed = JUMP_SPEED;
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
+    } else if (isJumpPressed && this.canDoubleJump) {
+      this.climbSpeed = JUMP_SPEED;
+      this.lastJumpPress = -Infinity;
+      this.canDoubleJump = false;
     } else if (!space.isDown && this.climbSpeed > SHORT_JUMP_SPEED) {
       this.climbSpeed = SHORT_JUMP_SPEED;
     }
@@ -382,7 +436,13 @@ export class MainScene extends Phaser.Scene {
     }
 
     // Follow the size smoothly, because the ground below changes suddenly at the edge of a mound.
-    const size = 1 + (JUMP_GROWTH * Math.min(this.height - support, JUMP_HEIGHT)) / JUMP_HEIGHT;
+    if (inAir && this.canDoubleJump && this.climbSpeed < REVEAL_SPEED) {
+      const peak = this.height + Math.max(this.climbSpeed, 0) ** 2 / (2 * GRAVITY);
+      this.revealedHeight = Math.max(this.revealedHeight, peak + JUMP_HEIGHT - REVEAL_MARGIN);
+    }
+
+    const rise = Math.min(this.height - support, DOUBLE_JUMP_HEIGHT);
+    const size = 1 + (JUMP_GROWTH * rise) / JUMP_HEIGHT;
     this.jumpScale = Phaser.Math.Linear(this.jumpScale, size, Math.min(1, 15 * seconds));
     return inAir;
   }
@@ -441,6 +501,8 @@ export class MainScene extends Phaser.Scene {
     let jumpTarget: Mound | undefined;
     if (target === 'topDown') {
       const ledge = this.sideLedgeBelow(from.x);
+      this.standingOn = ledge;
+      this.revealedHeight = 0;
       if (ledge) {
         // Someone who stands on raised ground or on a platform stays on top.
         const reach = ledge.shape.width / 2 - PLAYER_FEET.width;
@@ -676,7 +738,8 @@ export class MainScene extends Phaser.Scene {
       // So far the picture is on the floor. Heights look shorter from above.
       const shorten = platform.band === 'inside' ? 1 - (1 - HEIGHT_FROM_ABOVE) * tilt : HEIGHT_FROM_ABOVE;
       platform.image.y -= Math.round(this.elevationOf(platform) * shorten);
-      platform.image.setAlpha(1);
+      // Platforms that are out of reach are hidden from above, so they fade while the camera moves.
+      platform.image.setAlpha(this.isWithinReach(platform) ? 1 : 1 - tilt);
       // The pictures stay in the side view, so that they keep their place between the scenery.
       platform.image.setVisible(platform.band === 'inside' || tilt > 0);
       // Seen from above, anyone under the platform is behind the picture, so sort by the front edge.
@@ -753,18 +816,46 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Makes a platform see-through while the platform covers the player in the top-down view. */
-  private fadePlatforms(): void {
+  /** Whether the player can reach a platform with one jump, or with a double jump at this moment. */
+  private isWithinReach(platform: Platform): boolean {
+    if (this.elevationOf(platform) <= this.revealedHeight) {
+      return true;
+    }
+    const from = this.standingOn;
+    if (this.elevationOf(platform) > this.elevationOf(from) + JUMP_HEIGHT) {
+      return false;
+    }
+    if (!from || this.elevationOf(platform) <= JUMP_HEIGHT) {
+      return true;
+    }
+    // A high platform also has to be close to the mound or platform that the player stands on.
+    const gapX =
+      Math.abs(platform.image.x - from.image.x) - (platform.shape.width + from.shape.width) / 2;
+    const gapY = Math.abs(platform.mapY - from.mapY) - platform.shape.length - from.shape.length;
+    return Math.hypot(Math.max(gapX, 0), Math.max(gapY, 0)) <= PLATFORM_REACH;
+  }
+
+  /**
+   * Hides the platforms that are out of reach in the top-down view, and makes a platform
+   * see-through while the platform covers the player.
+   */
+  private fadePlatforms(seconds: number): void {
     const { x, depth } = this.player;
     const feetY = this.player.y + FEET_OFFSET - this.lift;
-    for (const { image } of this.floaters) {
+    const step = (seconds * 1000) / PLATFORM_FADE_TIME;
+    for (const platform of this.floaters) {
+      const { image } = platform;
       const top = image.y - image.displayOriginY;
       const isCovering =
         image.depth > depth &&
         Math.abs(x - image.x) < (image.width + PLAYER_BODY.width) / 2 &&
         feetY > top &&
         feetY - PLAYER_BODY.height < top + image.height;
-      image.setAlpha(isCovering ? PLATFORM_SEE_THROUGH : 1);
+      let alpha = isCovering ? PLATFORM_SEE_THROUGH : 1;
+      if (!this.isWithinReach(platform)) {
+        alpha = 0;
+      }
+      image.setAlpha(image.alpha + Phaser.Math.Clamp(alpha - image.alpha, -step, step));
     }
   }
 
@@ -1096,11 +1187,48 @@ export class MainScene extends Phaser.Scene {
         frontGaps[column] = true;
       }
     }
+    // Most of the clumps are close to the wall, and the ones farther away are smaller.
+    const footDirt = Array.from({ length: width * FOOT_DIRT_PER_TILE }, () => {
+      const distance = Math.random() ** 1.5;
+      return {
+        x: Phaser.Math.Between(0, width * TILE - 1),
+        offset: Math.round(distance * 12),
+        radius: Phaser.Math.FloatBetween(1, 4 - 2.5 * distance),
+      };
+    });
+    const footGrass = Array.from({ length: Math.round(width * FOOT_GRASS_PER_TILE) }, () => ({
+      x: Phaser.Math.Between(0, (width - 1) * TILE),
+      offset: Phaser.Math.Between(3, 11),
+    }));
+    const wall = (GROUND_ROW - top) * TILE;
+    // One side gets clearly more dirt than the other, and every heap leans its own way.
+    const sideSizes = Phaser.Math.RND.shuffle([
+      Phaser.Math.FloatBetween(1.05, 1.35),
+      Phaser.Math.FloatBetween(0.55, 0.8),
+    ]);
+    // Even next to a low wall, a heap is high enough to be visible.
+    const wallHeight = Math.max(wall * HEIGHT_FROM_ABOVE, 14);
+    const heaps = sideSizes.flatMap((size, side) =>
+      MOUND_HEAPS.map((heap) => {
+        const distance = Math.round(heap.x * size) + Phaser.Math.Between(-4, 4);
+        const height = heap.height * size * Phaser.Math.FloatBetween(0.7, 1.2);
+        return {
+          x: side === 0 ? distance : width * TILE - 1 - distance,
+          offset: heap.offset + Phaser.Math.Between(-2, 4),
+          radius: Math.round(heap.radius * size * Phaser.Math.FloatBetween(0.8, 1.2)),
+          height: wallHeight * Math.min(height, 0.9),
+          peak: Phaser.Math.RND.sign() * Phaser.Math.FloatBetween(0.25, 0.6),
+        };
+      }),
+    );
     const shape: MoundShape = {
+      heaps,
       frontGaps,
+      footDirt,
+      footGrass,
       width: width * TILE,
       length: (width * TILE * OVAL_FLATNESS) / 2,
-      wall: (GROUND_ROW - top) * TILE,
+      wall,
       bumps,
       hasGrass: this.grassFrom(x),
     };
@@ -1218,7 +1346,7 @@ export class MainScene extends Phaser.Scene {
     }));
     this.bases = this.scenery.flatMap(({ zones }) => zones);
 
-    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nUp, W or Space: jump\n1: change view', {
+    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
       fontFamily: 'monospace',
       fontSize: '10px',
       color: '#3b1c12',
@@ -1314,7 +1442,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.player = this.physics.add.sprite(0, 0, 'player-idle');
-    this.player.setMaxVelocity(WALK_SPEED, MAX_FALL_SPEED);
+    this.player.setMaxVelocity(SPRINT_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
     this.player.play('idle');

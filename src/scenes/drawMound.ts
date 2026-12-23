@@ -1,5 +1,13 @@
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
 const MARGIN = 4;
+/** Room on both sides of the mound for the heaps of dirt, in pixels. */
+const SIDE_ROOM = 50;
+/** Room below the wall for the loose dirt and grass at its foot, in pixels. */
+const FOOT_ROOM = 14;
+/** Height of the part at the bottom of the wall that breaks up into the ground, in pixels. */
+const WALL_TAPER = 9;
+/** Brightness of the loose dirt around the foot of the wall, compared to the wall. */
+const LOOSE_DIRT_BRIGHTNESS = 0.75;
 /** Room above the mound for the grass, in pixels. */
 const GRASS_ROOM = 16;
 /** Heights look shorter from above: their size there, compared to the side view. */
@@ -18,6 +26,11 @@ enum Part {
   Wall,
   Grass,
   Tuft,
+  /** The black ground between the crumbs at the bottom of the wall. */
+  Gap,
+  LooseDirt,
+  /** Grass at the foot of the wall, which gets no outline. */
+  FootGrass,
 }
 
 export interface MoundShape {
@@ -31,12 +44,28 @@ export interface MoundShape {
   hasGrass: (x: number, y: number) => boolean;
   /** For each 16-pixel clump along the front edge of the top, whether the grass is missing. */
   frontGaps: boolean[];
+  /** Clumps of dirt around the foot of the wall. `offset` is the distance in front of the wall. */
+  footDirt: { x: number; offset: number; radius: number }[];
+  /** Left edge of the grass clumps around the foot of the wall. */
+  footGrass: { x: number; offset: number }[];
+  /**
+   * Heaps of dirt that lean against the wall, as seen from above. `offset` is the distance of the
+   * middle of the heap in front of the wall. `peak` is where the highest point is, from -1 for the
+   * left end to 1 for the right end.
+   */
+  heaps: { x: number; offset: number; radius: number; height: number; peak: number }[];
+}
+
+/** A fixed random number from 0 to 1 for every crumb of 2x2 pixels, the same in every drawing. */
+function crumble(x: number, y: number): number {
+  const value = Math.sin(Math.floor(x / 2) * 127.1 + Math.floor(y / 2) * 311.7) * 43758.5453;
+  return value - Math.floor(value);
 }
 
 /** Size of the picture that `drawMound` needs, and the row of the middle of the mound's base. */
 export function measureMound({ width, length, wall }: MoundShape) {
   const baseY = GRASS_ROOM + wall + length + 1;
-  return { width: width + 2 * MARGIN, height: baseY + length + MARGIN, baseY };
+  return { width: width + 2 * SIDE_ROOM, height: baseY + length + MARGIN + FOOT_ROOM, baseY };
 }
 
 /**
@@ -52,12 +81,17 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   const parts = new Uint8Array(width * height);
 
   const set = (x: number, y: number, part: Part) => {
-    parts[y * width + x + MARGIN] = part;
+    parts[y * width + x + SIDE_ROOM] = part;
+  };
+
+  const reachAt = (x: number) => {
+    const across = Math.min(1, Math.abs((x + 0.5) / (moundWidth / 2) - 1));
+    return Math.round(length * Math.sqrt(1 - across * across));
   };
 
   for (let x = 0; x < moundWidth; x++) {
     const across = (x + 0.5) / (moundWidth / 2) - 1;
-    const reach = Math.round(length * Math.sqrt(1 - across * across));
+    const reach = reachAt(x);
     const back = topY - reach;
     const front = topY + reach;
 
@@ -69,8 +103,11 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     for (let y = back; y < front; y++) {
       set(x, y, Part.Top);
     }
-    for (let y = front; y < baseY + reach + bumps[x % bumps.length]; y++) {
-      set(x, y, Part.Wall);
+    const foot = baseY + reach + bumps[x % bumps.length];
+    for (let y = front; y < foot; y++) {
+      // The wall gets more and more gaps towards the ground.
+      const gapChance = 0.85 * tilt * (1 - (foot - y) / Math.min(WALL_TAPER, wall));
+      set(x, y, crumble(x, foot - y) < gapChance ? Part.Gap : Part.Wall);
     }
 
     // Grass along the front edge, and a few tufts spread over the top.
@@ -80,10 +117,39 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
       if (!isTuft || (row > 0 && Math.hypot(across, position) > 0.85)) {
         continue;
       }
-      const foot = row === 0 ? front : topY + Math.round(length * position);
+      const tuftFoot = row === 0 ? front : topY + Math.round(length * position);
       for (let y = 0; y < GRASS_ROOM; y++) {
-        if (foot - 1 - y >= back && hasGrass(x + row * 5, y)) {
-          set(x, foot - 1 - y, Part.Tuft);
+        if (tuftFoot - 1 - y >= back && hasGrass(x + row * 5, y)) {
+          set(x, tuftFoot - 1 - y, Part.Tuft);
+        }
+      }
+    }
+  }
+
+  // Loose dirt and grass around the foot of the wall, where the wall runs out into the ground.
+  const setLoose = (x: number, y: number, part: Part) => {
+    const isInside = x >= -SIDE_ROOM && x < moundWidth + SIDE_ROOM && y >= topY && y < height;
+    const current = isInside ? parts[y * width + x + SIDE_ROOM] : Part.Wall;
+    if (current === Part.Empty || current === Part.Gap || current === Part.LooseDirt) {
+      set(x, y, part);
+    }
+  };
+  for (const { x: middle, offset, radius } of shape.footDirt) {
+    const middleY = baseY + reachAt(middle) + Math.round(offset * tilt);
+    for (let x = -Math.ceil(radius); x <= radius; x++) {
+      for (let y = -Math.ceil(radius / 2); y <= radius / 2; y++) {
+        if (Math.hypot(x, y * 2) <= radius) {
+          setLoose(middle + x, middleY + y, Part.LooseDirt);
+        }
+      }
+    }
+  }
+  for (const { x: left, offset } of shape.footGrass) {
+    const tuftFoot = baseY + reachAt(left + 8) + Math.round(offset * tilt);
+    for (let x = 0; x < 16; x++) {
+      for (let y = 0; y < GRASS_ROOM; y++) {
+        if (hasGrass(left + x, y)) {
+          setLoose(left + x, tuftFoot - 1 - y, Part.FootGrass);
         }
       }
     }
@@ -95,6 +161,36 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     for (let x = 1; x <= bump; x++) {
       set(-x, y, Part.Wall);
       set(moundWidth - 1 + x, y, Part.Wall);
+    }
+  }
+
+  // Heaps of dirt against the wall, from back to front.
+  const heaps = shape.heaps
+    .map((heap) => ({ ...heap, foot: baseY + reachAt(heap.x) + heap.offset * tilt }))
+    .sort((a, b) => a.foot - b.foot);
+  for (const heap of heaps) {
+    const radius = Math.round(heap.radius * tilt);
+    for (let dx = -radius; dx <= radius; dx++) {
+      const x = heap.x + dx;
+      if (x < -SIDE_ROOM || x >= moundWidth + SIDE_ROOM) {
+        continue;
+      }
+      const across = dx / (radius + 1);
+      // The slope is steep halfway up, and runs out flat at the top and at the ground.
+      const fromPeak = across - heap.peak;
+      const slopeWidth = fromPeak < 0 ? 1 + heap.peak : 1 - heap.peak;
+      const slope = (1 + Math.cos((fromPeak / slopeWidth) * Math.PI)) / 2;
+      const unevenness = Math.round(crumble(x, heap.x) * 1.4);
+      const top = Math.round(heap.foot - heap.height * tilt * slope) + unevenness;
+      const foot = Math.round(heap.foot + radius * 0.3 * Math.sqrt(1 - across * across));
+      for (let y = top; y < Math.min(foot, height); y++) {
+        const isGap = crumble(x, foot - y) < 0.8 * (1 - (foot - y) / 5);
+        if (!isGap) {
+          set(x, y, Part.Wall);
+        } else if (parts[y * width + x + SIDE_ROOM] !== Part.Empty) {
+          set(x, y, Part.Gap);
+        }
+      }
     }
   }
 
@@ -175,10 +271,12 @@ function paintParts(
     part === Part.Top || part === Part.Grass || part === Part.Tuft;
   for (let index = 0; index < parts.length; index++) {
     const part: Part = parts[index];
-    if (part === Part.Wall) {
+    if (part === Part.Wall || part === Part.FootGrass) {
       paint(index, WALL_COLOR, tilt, 1);
     } else if (part === Part.Tuft) {
       paint(index, WALL_COLOR, tilt, 1);
+    } else if (part === Part.LooseDirt) {
+      paint(index, WALL_COLOR, tilt * LOOSE_DIRT_BRIGHTNESS, 1);
     } else if (part !== Part.Empty) {
       paint(index, BLACK, 1, 1);
     } else {
