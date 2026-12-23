@@ -6,7 +6,8 @@ const GRASS_ROOM = 16;
 const WALL_FROM_ABOVE = 0.6;
 
 type Color = readonly [number, number, number];
-const OUTLINE_COLOR: Color = [0xb4, 0x5f, 0x30];
+/** Color of the outline, and of all grass that grows on the black top-down ground. */
+export const OUTLINE_COLOR: Color = [0xb4, 0x5f, 0x30];
 const WALL_COLOR: Color = [0x3a, 0x1e, 0x14];
 const BLACK: Color = [0, 0, 0];
 

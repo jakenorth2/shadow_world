@@ -27,6 +27,13 @@ export interface TerrainPlacement extends GroundArea {
   mapY: number;
 }
 
+/** The map has one possible grass patch in every cell of this size, in pixels. */
+const GRASS_CELL = { width: 64, height: 44 };
+/** Share of the cells that have a grass patch. */
+const GRASS_CHANCE = 0.6;
+/** Largest number of tufts next to each other in one patch. */
+const GRASS_PATCH_TUFTS = 1.5;
+
 interface Area {
   left: number;
   right: number;
@@ -98,17 +105,7 @@ export function scatterScenery(
   terrain: TerrainPlacement[],
 ): SceneryPlacement[] {
   const placements: SceneryPlacement[] = [];
-  const occupied: Area[] = terrain.map(({ x, width, top, mapY }) => {
-    const halfHeight = (width * tileSize * OVAL_FLATNESS) / 2;
-    // A mound also covers some of the map behind it.
-    const height = (GROUND_ROW - top) * tileSize;
-    return {
-      left: x * tileSize,
-      right: (x + width) * tileSize,
-      top: mapY - halfHeight - height,
-      bottom: mapY + halfHeight,
-    };
-  });
+  const occupied = terrain.map((feature) => coverArea(feature, tileSize));
   // Place the widest pieces first, while there is still plenty of room.
   const names = (Object.keys(SCENERY_COUNTS) as SceneryName[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
@@ -137,6 +134,46 @@ export function scatterScenery(
     }
   }
   return placements;
+}
+
+/** Scatters grass tufts over a square map, clear of the pits and mounds. */
+export function scatterGrass(mapSize: number, tileSize: number, terrain: TerrainPlacement[]) {
+  const occupied = terrain.map((feature) => coverArea(feature, tileSize));
+  const tufts: { x: number; footY: number }[] = [];
+  for (let cellY = 0; cellY + GRASS_CELL.height <= mapSize; cellY += GRASS_CELL.height) {
+    for (let cellX = 0; cellX + GRASS_CELL.width <= mapSize; cellX += GRASS_CELL.width) {
+      if (Math.random() > GRASS_CHANCE) {
+        continue;
+      }
+      const count = randomInteger(1, GRASS_PATCH_TUFTS);
+      const left = cellX + randomInteger(0, GRASS_CELL.width - count * tileSize);
+      const footY = cellY + randomInteger(tileSize, GRASS_CELL.height);
+      const isFree = occupied.every(
+        (area) =>
+          left + count * tileSize <= area.left ||
+          left >= area.right ||
+          footY <= area.top ||
+          footY - tileSize >= area.bottom,
+      );
+      for (let index = 0; isFree && index < count; index++) {
+        tufts.push({ x: left + index * tileSize, footY });
+      }
+    }
+  }
+  return tufts;
+}
+
+/** The part of the top-down map that a pit or a mound covers, in pixels. */
+function coverArea({ x, width, top, mapY }: TerrainPlacement, tileSize: number): Area {
+  const halfDepth = (width * tileSize * OVAL_FLATNESS) / 2;
+  // A mound also covers some of the map behind it.
+  const height = (GROUND_ROW - top) * tileSize;
+  return {
+    left: x * tileSize,
+    right: (x + width) * tileSize,
+    top: mapY - halfDepth - height,
+    bottom: mapY + halfDepth,
+  };
 }
 
 /** Finds the nearest place where the whole base of a piece stands on one area of the ground. */
