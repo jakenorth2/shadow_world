@@ -3,10 +3,14 @@ import {
   LEVEL_WIDTH,
   MOUND_COUNTS,
   PIT_COUNTS,
+  PIT_PLATFORMS,
+  PLATFORM_GROUPS,
+  PLATFORM_TILES,
   SCENERY_BASES,
   SCENERY_COUNTS,
   SCENERY_FRAMES,
   type GroundArea,
+  type PlatformType,
   type SceneryName,
 } from './level1';
 
@@ -20,11 +24,17 @@ const FLAT_START = 8;
 const FLAT_END = 3;
 /** Flat tiles between two pits or mounds that can be in the side view together. */
 const FLAT_BETWEEN = 5;
+/** Tiles between a group of platforms and anything else that can be in the side view together. */
+const PLATFORM_GAP = 1;
 
-/** A pit or a mound. All values are in tiles, except `mapY`. */
+/** A pit, a mound or a floating platform. All values are in tiles, except `mapY`. */
 export interface TerrainPlacement extends GroundArea {
   /** Middle of the oval on the top-down map, in pixels. */
   mapY: number;
+}
+
+export interface PlatformPlacement extends TerrainPlacement {
+  type: PlatformType;
 }
 
 /** The map has one possible grass patch in every cell of this size, in pixels. */
@@ -83,6 +93,51 @@ export function scatterTerrain(mapSize: number, bandHeight: number, tileSize: nu
   return { pits, mounds };
 }
 
+/** Scatters the floating platforms over a square map, and adds the ones in the middle of wide pits. */
+export function scatterPlatforms(
+  mapSize: number,
+  bandHeight: number,
+  tileSize: number,
+  pits: TerrainPlacement[],
+  mounds: TerrainPlacement[],
+): PlatformPlacement[] {
+  const widthOf = (type: PlatformType) => PLATFORM_TILES[type][0].length;
+  const placements: PlatformPlacement[] = [];
+  for (const { count, platforms } of PLATFORM_GROUPS) {
+    const groupWidth = Math.max(...platforms.map(({ type, offset }) => offset + widthOf(type)));
+    const halfDepth = Math.max(
+      ...platforms.map(({ type }) => (widthOf(type) * tileSize * OVAL_FLATNESS) / 2),
+    );
+    const rows = GROUND_ROW - Math.min(...platforms.map(({ top }) => top));
+    for (let placed = 0; placed < count; placed++) {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const x = randomInteger(FLAT_START, LEVEL_WIDTH - FLAT_END - groupWidth);
+        const mapY = randomInteger(halfDepth + rows * tileSize + GAP, mapSize - halfDepth - GAP);
+        const hasRoom = [...pits, ...mounds, ...placements].every(
+          (other) =>
+            Math.abs(other.mapY - mapY) > bandHeight ||
+            x >= other.x + other.width + PLATFORM_GAP ||
+            other.x >= x + groupWidth + PLATFORM_GAP,
+        );
+        if (hasRoom) {
+          for (const { type, offset, top } of platforms) {
+            placements.push({ type, x: x + offset, width: widthOf(type), top, mapY });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  for (const { x, width, top, mapY } of pits) {
+    if (width in PIT_PLATFORMS) {
+      const { type, offset } = PIT_PLATFORMS[width];
+      placements.push({ type, x: x + offset, width: widthOf(type), top: top - 1, mapY });
+    }
+  }
+  return placements;
+}
+
 /** The ground in the side view from left to right, with the given pits and mounds. */
 export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]): GroundArea[] {
   const areas: GroundArea[] = [];
@@ -98,7 +153,7 @@ export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]):
   return areas;
 }
 
-/** Scatters the scenery over a square map, clear of the pits and mounds. */
+/** Scatters the scenery over a square map, clear of the pits, mounds and platforms. */
 export function scatterScenery(
   mapSize: number,
   tileSize: number,
@@ -163,10 +218,10 @@ export function scatterGrass(mapSize: number, tileSize: number, terrain: Terrain
   return tufts;
 }
 
-/** The part of the top-down map that a pit or a mound covers, in pixels. */
+/** The part of the top-down map that a pit, a mound or a platform covers, in pixels. */
 function coverArea({ x, width, top, mapY }: TerrainPlacement, tileSize: number): Area {
   const halfDepth = (width * tileSize * OVAL_FLATNESS) / 2;
-  // A mound also covers some of the map behind it.
+  // Something raised also covers some of the map behind it.
   const height = (GROUND_ROW - top) * tileSize;
   return {
     left: x * tileSize,

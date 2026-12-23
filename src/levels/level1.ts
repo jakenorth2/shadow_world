@@ -49,15 +49,38 @@ export const PLATFORM_TILES = {
 
 export type PlatformType = keyof typeof PLATFORM_TILES;
 
-/** Floating platforms. The player can jump up through them and land on top. */
-export const PLATFORMS: { type: PlatformType; x: number; y: number }[] = [
-  { type: 'bridge', x: 12, y: 8 },
-  { type: 'deep', x: 17, y: 6 },
-  { type: 'wide', x: 29, y: 8 },
-  { type: 'bridge', x: 66, y: 8 },
-  { type: 'small', x: 71, y: 6 },
-  { type: 'wide', x: 100, y: 8 },
-  { type: 'deep', x: 106, y: 6 },
+/**
+ * Floating platforms to scatter over the map. A group stays together, and `offset` is the distance
+ * from the left end of the group. The high platforms (row 6) are out of reach from the ground, so
+ * each of them comes after a lower one.
+ */
+export const PLATFORM_GROUPS: {
+  count: number;
+  platforms: { type: PlatformType; offset: number; top: number }[];
+}[] = [
+  {
+    count: 5,
+    platforms: [
+      { type: 'bridge', offset: 0, top: 8 },
+      { type: 'deep', offset: 5, top: 6 },
+    ],
+  },
+  {
+    count: 4,
+    platforms: [
+      { type: 'bridge', offset: 0, top: 8 },
+      { type: 'small', offset: 5, top: 6 },
+    ],
+  },
+  {
+    count: 4,
+    platforms: [
+      { type: 'wide', offset: 0, top: 8 },
+      { type: 'deep', offset: 6, top: 6 },
+    ],
+  },
+  { count: 5, platforms: [{ type: 'wide', offset: 0, top: 8 }] },
+  { count: 4, platforms: [{ type: 'bridge', offset: 0, top: 8 }] },
 ];
 
 /** Pixel areas of the scenery pieces in foreground.png (brown version). */

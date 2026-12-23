@@ -98,6 +98,75 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     }
   }
 
+  paintParts(context, parts, width, height, tilt);
+}
+
+export interface PlatformShape {
+  /** Size of the top in pixels: `length` is half the depth of the oval seen from above. */
+  width: number;
+  length: number;
+  /** Height of the artwork from the side view, which hangs from the front edge of the top. */
+  drop: number;
+  /** Whether the artwork has a pixel at `x` along the platform and `y` pixels below its top. */
+  hasDirt: (x: number, y: number) => boolean;
+  /** Whether the grass has a pixel at `x` along the platform and `y` pixels above its foot. */
+  hasGrass: (x: number, y: number) => boolean;
+}
+
+/** Size of the picture that `drawPlatform` needs, and the row of the middle of the top. */
+export function measurePlatform({ width, length, drop }: PlatformShape) {
+  const topY = length + 1;
+  return { width: width + 2 * MARGIN, height: topY + length + drop + 1, topY };
+}
+
+/**
+ * Draws a floating platform for a camera tilt from 0 to 1. At 0 the platform is the black artwork
+ * from the side view. At 1 the platform has an oval top, with the artwork below the front edge.
+ */
+export function drawPlatform(
+  context: CanvasRenderingContext2D,
+  shape: PlatformShape,
+  tilt: number,
+): void {
+  const { width, height, topY } = measurePlatform(shape);
+  const parts = new Uint8Array(width * height);
+  const shorten = 1 - (1 - HEIGHT_FROM_ABOVE) * tilt;
+  const length = shape.length * tilt;
+
+  for (let x = 0; x < shape.width; x++) {
+    const across = (x + 0.5) / (shape.width / 2) - 1;
+    const reach = Math.round(length * Math.sqrt(1 - across * across));
+    const set = (y: number, part: Part) => {
+      parts[y * width + x + MARGIN] = part;
+    };
+    for (let y = topY - reach; y < topY + reach; y++) {
+      set(y, Part.Top);
+    }
+    for (let y = 0; y < Math.round(shape.drop * shorten); y++) {
+      if (shape.hasDirt(x, Math.floor(y / shorten))) {
+        set(topY + reach + y, Part.Wall);
+      }
+    }
+    // A few tufts on the top.
+    const foot = topY + Math.round(length * 0.35);
+    for (let y = 0; y < GRASS_ROOM; y++) {
+      const isInside = foot - 1 - y >= topY - reach && foot <= topY + reach;
+      if (Math.abs(across) < 0.6 && isInside && shape.hasGrass(x, y)) {
+        set(foot - 1 - y, Part.BrightGrass);
+      }
+    }
+  }
+  paintParts(context, parts, width, height, tilt);
+}
+
+/** Paints the dirt and the grass brighter, and the outline stronger, the more the camera tilts. */
+function paintParts(
+  context: CanvasRenderingContext2D,
+  parts: Uint8Array,
+  width: number,
+  height: number,
+  tilt: number,
+): void {
   const image = context.createImageData(width, height);
   const paint = (index: number, color: Color, brightness: number, alpha: number) => {
     image.data.set([...color.map((value) => value * brightness), alpha * 255], index * 4);

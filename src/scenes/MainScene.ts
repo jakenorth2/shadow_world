@@ -4,8 +4,6 @@ import {
   LEVEL_HEIGHT,
   LEVEL_WIDTH,
   PIT_COUNTS,
-  PIT_PLATFORMS,
-  PLATFORMS,
   PLATFORM_TILES,
   PLAYER_START,
   SCENERY_BASES,
@@ -17,8 +15,10 @@ import {
   findSideSpot,
   layGround,
   scatterGrass,
+  scatterPlatforms,
   scatterScenery,
   scatterTerrain,
+  type PlatformPlacement,
   type SceneryPlacement,
   type TerrainPlacement,
 } from '../levels/scatter';
@@ -27,8 +27,11 @@ import {
   OUTLINE_COLOR as GRASS_COLOR,
   WALL_COLOR,
   drawMound,
+  drawPlatform,
   measureMound,
+  measurePlatform,
   type MoundShape,
+  type PlatformShape,
 } from './drawMound';
 
 const TILE = 16;
@@ -82,7 +85,11 @@ const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 const FLOOR_COLOR = 0x000000;
 /** Share of the grass clumps that are missing along the front edge of a mound. */
 const MOUND_GRASS_GAPS = 0.35;
-/** How far pits and mounds outside the side view move away while the view changes. */
+/** Thickness of the solid part of a floating platform, which stops a jump from below. */
+const PLATFORM_THICKNESS = 8;
+/** Opacity of a platform while the player is hidden behind or under the platform. */
+const PLATFORM_SEE_THROUGH = 0.5;
+/** How far pits, mounds and platforms outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
 const PIT_FALL_TIME = 500;
@@ -90,6 +97,8 @@ const PIT_FALL_TIME = 500;
 const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
 const VIEW_CHANGE_TIME = 1500;
+/** Share of that time that a jump onto raised ground takes. The jump lands when the camera arrives. */
+const VIEW_JUMP_SHARE = ((2 * JUMP_SPEED) / GRAVITY) * (1000 / VIEW_CHANGE_TIME);
 /** Distance from the middle of the player frame to the feet. */
 const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
 /** Where the feet usually end up on the screen in the top-down view: the middle of the screen. */
@@ -132,6 +141,16 @@ interface Mound extends Pit {
   drawnTilt: number;
 }
 
+/** A platform that floats above the floor. The player can walk under the platform. */
+interface Platform extends PlatformPlacement {
+  image: Phaser.GameObjects.Image;
+  band: Band;
+  shape: PlatformShape;
+  texture: Phaser.Textures.CanvasTexture;
+  /** Camera tilt that the picture was last drawn for. */
+  drawnTilt: number;
+}
+
 interface SceneryPiece extends SceneryPlacement {
   /** Left edge in the side view, where the piece has to stand clear of pits and steps. */
   sideX: number;
@@ -168,6 +187,7 @@ export class MainScene extends Phaser.Scene {
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
   private mounds: Mound[] = [];
+  private floaters: Platform[] = [];
   /** Grass on the top-down floor. A blitter draws many small pictures at once. */
   private grass!: Phaser.GameObjects.Blitter;
   private tufts: { bob: Phaser.GameObjects.Bob; footY: number }[] = [];
@@ -183,6 +203,7 @@ export class MainScene extends Phaser.Scene {
   private floor!: Phaser.GameObjects.Graphics;
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
+  /** The floating platforms in the side view. */
   private platforms!: Phaser.Tilemaps.TilemapLayer;
   /** The raised areas in the side view, with their grass and rough edges. */
   private raisedGround!: Phaser.Tilemaps.TilemapLayer;
@@ -324,6 +345,7 @@ export class MainScene extends Phaser.Scene {
       this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
     }
     this.sortPlayerByFeet();
+    this.fadePlatforms();
 
     const { center } = this.player.body;
     const pit = this.pits.find((candidate) => this.isInsidePit(candidate, center.x, center.y));
@@ -336,7 +358,7 @@ export class MainScene extends Phaser.Scene {
   private updateTopDownJump(time: number, seconds: number): boolean {
     // The other jump keys walk up the map in this view.
     const { space } = this.cursors;
-    const support = this.moundBelowPlayer()?.shape.wall ?? 0;
+    const support = this.elevationOf(this.ledgeBelowPlayer());
     if (this.height <= support && this.climbSpeed <= 0) {
       this.lastOnGround = time;
     }
@@ -352,7 +374,13 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.climbSpeed = Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
+    const headBefore = this.height + PLAYER_BODY.height;
     this.height += this.climbSpeed * seconds;
+    const ceiling = this.ceilingAbove(headBefore);
+    if (this.height + PLAYER_BODY.height > ceiling) {
+      this.height = ceiling - PLAYER_BODY.height;
+      this.climbSpeed = 0;
+    }
     const inAir = this.height > support;
     if (!inAir) {
       this.height = support;
@@ -365,13 +393,34 @@ export class MainScene extends Phaser.Scene {
     return inAir;
   }
 
-  /** The mound that the player stands on or is above, if any. */
-  private moundBelowPlayer(): Mound | undefined {
-    const x = this.player.body.position.x + PLAYER_FEET.width / 2;
-    const y = this.player.body.position.y + PLAYER_FEET.height / 2;
-    return this.mounds.find(
-      (mound) => this.height >= mound.shape.wall && this.moundDistance(mound, x, y) < 1,
+  /** The highest mound or platform that the player stands on or is above, if any. */
+  private ledgeBelowPlayer(): Mound | Platform | undefined {
+    const ledges = [...this.mounds, ...this.floaters].filter(
+      (ledge) => this.height >= this.elevationOf(ledge) && this.isPlayerWithin(ledge),
     );
+    return ledges.sort((a, b) => a.top - b.top)[0];
+  }
+
+  /** Height of the bottom of the lowest platform over the player's head. */
+  private ceilingAbove(headHeight: number): number {
+    const bottoms = this.floaters
+      .filter((platform) => this.isPlayerWithin(platform))
+      .map((platform) => this.elevationOf(platform) - PLATFORM_THICKNESS)
+      .filter((bottom) => bottom >= headHeight);
+    return Math.min(Infinity, ...bottoms);
+  }
+
+  /** Height of the top of a mound or a platform above the floor, or 0 for the floor itself. */
+  private elevationOf(ledge?: Mound | Platform): number {
+    return ledge ? (GROUND_ROW - ledge.top) * TILE : 0;
+  }
+
+  /** Whether the feet are inside the oval of a mound or a platform, at any height. */
+  private isPlayerWithin(ledge: Mound | Platform): boolean {
+    const { position } = this.player.body;
+    const x = position.x + PLAYER_FEET.width / 2;
+    const y = position.y + PLAYER_FEET.height / 2;
+    return this.ledgeDistance(ledge, x, y) < 1;
   }
 
   /** How far up the screen the player appears because of the height above the top-down floor. */
@@ -400,21 +449,23 @@ export class MainScene extends Phaser.Scene {
     this.player.body.enable = false;
     this.player.play('idle', true);
 
-    const from = { x: this.player.x, y: this.player.y, scale: 1 };
+    const startY = this.player.y;
+    const from = { x: this.player.x, y: startY, scale: 1 };
     let to: { x: number; y: number };
     let height = 0;
+    let jumpTarget: Mound | undefined;
     if (target === 'topDown') {
-      const mound = this.raisedGroundBelow(from.x);
-      if (mound) {
-        // Someone who stands on raised ground stays on top of the mound.
-        const reach = mound.shape.width / 2 - PLAYER_FEET.width;
+      const ledge = this.sideLedgeBelow(from.x);
+      if (ledge) {
+        // Someone who stands on raised ground or on a platform stays on top.
+        const reach = ledge.shape.width / 2 - PLAYER_FEET.width;
         to = {
-          x: Phaser.Math.Clamp(from.x, mound.image.x - reach, mound.image.x + reach),
-          y: mound.mapY + PLAYER_FEET.height / 2 - FEET_OFFSET,
+          x: Phaser.Math.Clamp(from.x, ledge.image.x - reach, ledge.image.x + reach),
+          y: ledge.mapY + PLAYER_FEET.height / 2 - FEET_OFFSET,
         };
-        height = mound.shape.wall;
+        height = this.elevationOf(ledge);
       } else {
-        // Someone who stands on a platform above a pit steps down next to the pit.
+        // Someone who is above a pit steps down next to the pit.
         const overPit = this.pits.some(
           ({ x, width, band }) =>
             band === 'inside' &&
@@ -423,10 +474,25 @@ export class MainScene extends Phaser.Scene {
         );
         to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
       }
-      this.sortPlayerByFeet(to.y, mound);
+      this.sortPlayerByFeet(to.y, ledge);
     } else {
       this.selectBand(Math.round(this.cameras.main.scrollY));
+      const ledge = this.ledgeBelowPlayer();
       to = this.nearestGroundPosition(from.x);
+      if (ledge && this.floaters.includes(ledge as Platform) && ledge.band === 'inside') {
+        // Someone who stands on a platform stays on top.
+        const reach = ledge.shape.width / 2;
+        to = {
+          x: Phaser.Math.Clamp(from.x, ledge.image.x - reach, ledge.image.x + reach),
+          y: this.bandTop + ledge.top * TILE - FEET_OFFSET,
+        };
+      }
+      // Someone in front of or behind raised ground jumps up to the top.
+      const mound = this.mounds.find(
+        ({ x, width, band }) =>
+          band === 'inside' && to.x > x * TILE && to.x < (x + width) * TILE,
+      );
+      jumpTarget = ledge ? undefined : mound;
       const feetY = from.y + FEET_OFFSET;
       this.behindScenery = this.sceneryAt(to.x).some(({ floorY }) => floorY > feetY);
       this.sortPlayerByFeet();
@@ -436,7 +502,9 @@ export class MainScene extends Phaser.Scene {
       this.stopJump();
       this.player.setPosition(from.x, from.y).setScale(from.scale);
     }
-    const end = { x: to.x, y: to.y - height * HEIGHT_FROM_ABOVE };
+    // The jump starts from the flat ground, so the way there leaves out the raised ground.
+    const jumpRise = this.elevationOf(jumpTarget);
+    const end = { x: to.x, y: to.y - height * HEIGHT_FROM_ABOVE + jumpRise };
 
     this.tweens.addCounter({
       from: 0,
@@ -450,6 +518,15 @@ export class MainScene extends Phaser.Scene {
           Phaser.Math.Linear(from.x, end.x, progress),
           Phaser.Math.Linear(from.y, end.y, progress),
         );
+        const jump = (tween.progress - 1 + VIEW_JUMP_SHARE) / VIEW_JUMP_SHARE;
+        if (jumpTarget && jump > 0) {
+          this.player.play('jump', true);
+          this.player.y -= jumpRise * jump + (JUMP_HEIGHT / 2) * 4 * jump * (1 - jump);
+          if (jump > 0.5 && !this.behindScenery) {
+            // On the way down, the player is over the raised ground instead of behind it.
+            this.sortPlayerByFeet(startY, jumpTarget);
+          }
+        }
         this.player.setScale(Phaser.Math.Linear(from.scale, 1, progress));
       },
       onComplete: () => {
@@ -469,15 +546,16 @@ export class MainScene extends Phaser.Scene {
     this.jumpScale = 1;
   }
 
-  /** The raised ground that the player stands on or is above in the side view, if any. */
-  private raisedGroundBelow(x: number): Mound | undefined {
+  /** The highest mound or platform that the player is on or above in the side view, if any. */
+  private sideLedgeBelow(x: number): Mound | Platform | undefined {
     const feetY = this.player.y + FEET_OFFSET;
-    return this.mounds.find(
-      (mound) =>
-        mound.band === 'inside' &&
-        Math.abs(x - mound.image.x) < (mound.shape.width + PLAYER_BODY.width) / 2 &&
-        feetY < this.bandTop + mound.top * TILE + 2,
+    const ledges = [...this.mounds, ...this.floaters].filter(
+      (ledge) =>
+        ledge.band === 'inside' &&
+        Math.abs(x - ledge.image.x) < (ledge.shape.width + PLAYER_BODY.width) / 2 &&
+        feetY < this.bandTop + ledge.top * TILE + 2,
     );
+    return ledges.sort((a, b) => a.top - b.top)[0];
   }
 
   /** Switches the controls and physics to a view once the camera has arrived there. */
@@ -524,14 +602,21 @@ export class MainScene extends Phaser.Scene {
       return y > top + height ? 'below' : 'inside';
     };
 
-    for (const feature of [...this.pits, ...this.mounds]) {
+    for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
       feature.band = findBand(feature.mapY, LEVEL_PIXEL_HEIGHT);
     }
     this.buildGround();
 
+    const pits = this.pits.filter(({ band }) => band === 'inside');
+    const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
       piece.band = findBand(piece.floorY, NEAR_SCENERY_TOP);
-      Object.assign(piece, findSideSpot(piece.frame, piece.x, this.groundAreas, TILE));
+      // Scenery behind a mound stays behind the mound, on the flat ground, instead of on top.
+      const areas = layGround(
+        pits,
+        mounds.filter(({ mapY }) => mapY <= piece.floorY),
+      );
+      Object.assign(piece, findSideSpot(piece.frame, piece.x, areas, TILE));
     }
   }
 
@@ -544,16 +629,17 @@ export class MainScene extends Phaser.Scene {
       image.y = Math.round(-height * tilt * (1.5 - scroll));
     }
 
-    // The ground slides down, and the platforms fade out on the way.
+    // The ground slides down.
     const slide = Math.round(GROUND_SLIDE * tilt);
-    for (const layer of [this.ground, this.details, this.platforms]) {
+    for (const layer of [this.ground, this.details]) {
       layer.y = this.bandTop + slide;
       layer.setVisible(tilt < 1);
     }
-    this.platforms.setAlpha(Math.max(0, 1 - 2 * tilt));
-    // The mounds take over from the raised ground as soon as the camera moves.
-    this.raisedGround.y = this.bandTop;
-    this.raisedGround.setVisible(tilt === 0);
+    // The mounds and floaters take over from these tiles as soon as the camera moves.
+    for (const layer of [this.raisedGround, this.platforms]) {
+      layer.y = this.bandTop;
+      layer.setVisible(tilt === 0);
+    }
 
     // The floor grows upwards from the top edge of the ground.
     this.floor.clear();
@@ -564,7 +650,7 @@ export class MainScene extends Phaser.Scene {
       this.floor.fillRect(0, farEdge, MAP_SIZE, nearEdge - farEdge);
     }
 
-    for (const { image, mapY, band } of [...this.pits, ...this.mounds]) {
+    for (const { image, mapY, band } of [...this.pits, ...this.mounds, ...this.floaters]) {
       if (band === 'inside') {
         image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, mapY, tilt));
       } else {
@@ -578,7 +664,13 @@ export class MainScene extends Phaser.Scene {
       // The oval opens up from a flat line at the top edge of the ground.
       image.setScale(1, band === 'inside' ? tilt : 1);
     }
-    this.drawMounds(tilt);
+    for (const platform of this.floaters) {
+      // So far the picture is on the floor. Heights look shorter from above.
+      const shorten = platform.band === 'inside' ? 1 - (1 - HEIGHT_FROM_ABOVE) * tilt : HEIGHT_FROM_ABOVE;
+      platform.image.y -= Math.round(this.elevationOf(platform) * shorten);
+      platform.image.setAlpha(1);
+    }
+    this.drawLedges(tilt);
 
     // The grass spreads out with the floor, so only the part in the window may show on the way.
     const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
@@ -622,19 +714,39 @@ export class MainScene extends Phaser.Scene {
     this.outline.setAlpha(tilt);
   }
 
-  /** Draws the mounds in the current band again for a new camera tilt. */
-  private drawMounds(tilt: number): void {
+  /** Draws the mounds and platforms in the current band again for a new camera tilt. */
+  private drawLedges(tilt: number): void {
     const { scrollX, width } = this.cameras.main;
-    for (const mound of this.mounds) {
-      const { image, band, shape, texture } = mound;
-      const moundTilt = band === 'inside' ? tilt : 1;
+    const needsDrawing = ({ image, band, drawnTilt }: Mound | Platform) => {
       const halfWidth = image.width / 2;
       const onScreen = image.x + halfWidth > scrollX && image.x - halfWidth < scrollX + width;
-      if (tilt > 0 && mound.drawnTilt !== moundTilt && (onScreen || moundTilt === 1)) {
-        drawMound(texture.getContext(), shape, moundTilt);
-        texture.refresh();
-        mound.drawnTilt = moundTilt;
-      }
+      const newTilt = band === 'inside' ? tilt : 1;
+      return tilt > 0 && drawnTilt !== newTilt && (onScreen || newTilt === 1);
+    };
+    for (const mound of this.mounds.filter(needsDrawing)) {
+      mound.drawnTilt = mound.band === 'inside' ? tilt : 1;
+      drawMound(mound.texture.getContext(), mound.shape, mound.drawnTilt);
+      mound.texture.refresh();
+    }
+    for (const platform of this.floaters.filter(needsDrawing)) {
+      platform.drawnTilt = platform.band === 'inside' ? tilt : 1;
+      drawPlatform(platform.texture.getContext(), platform.shape, platform.drawnTilt);
+      platform.texture.refresh();
+    }
+  }
+
+  /** Makes a platform see-through while the platform covers the player in the top-down view. */
+  private fadePlatforms(): void {
+    const { x, depth } = this.player;
+    const feetY = this.player.y + FEET_OFFSET - this.lift;
+    for (const { image } of this.floaters) {
+      const top = image.y - image.displayOriginY;
+      const isCovering =
+        image.depth > depth &&
+        Math.abs(x - image.x) < (image.width + PLAYER_BODY.width) / 2 &&
+        feetY > top &&
+        feetY - PLAYER_BODY.height < top + image.height;
+      image.setAlpha(isCovering ? PLATFORM_SEE_THROUGH : 1);
     }
   }
 
@@ -657,10 +769,10 @@ export class MainScene extends Phaser.Scene {
   }
 
   /**
-   * How far a point is from the middle of a mound: below 1, feet at that point touch the mound.
-   * Physics has no ovals, so the scene checks the mounds itself.
+   * How far a point is from the middle of a mound or a platform: below 1, feet at that point touch
+   * the oval. Physics has no ovals, so the scene checks the mounds and platforms itself.
    */
-  private moundDistance({ image, mapY, shape }: Mound, x: number, y: number): number {
+  private ledgeDistance({ image, mapY, shape }: Mound | Platform, x: number, y: number): number {
     const dx = (x - image.x) / ((shape.width + PLAYER_FEET.width) / 2);
     const dy = (y - mapY) / (shape.length + PLAYER_FEET.height / 2);
     return Math.hypot(dx, dy);
@@ -675,7 +787,7 @@ export class MainScene extends Phaser.Scene {
       }
       const x = body.position.x + body.halfWidth;
       const y = body.position.y + body.halfHeight;
-      const distance = this.moundDistance(mound, x, y);
+      const distance = this.ledgeDistance(mound, x, y);
       if (distance > 0 && distance < 1) {
         body.position.x += (x - mound.image.x) * (1 / distance - 1);
         body.position.y += (y - mound.mapY) * (1 / distance - 1);
@@ -784,7 +896,7 @@ export class MainScene extends Phaser.Scene {
       ),
     );
     const onMound = this.mounds.some(
-      (mound) => this.moundDistance(mound, x, feetY - PLAYER_FEET.height / 2) < 1,
+      (mound) => this.ledgeDistance(mound, x, feetY - PLAYER_FEET.height / 2) < 1,
     );
     return !onScenery && !onPit && !onMound;
   }
@@ -847,9 +959,10 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Draws the player in front of scenery that stands farther away, and behind nearer scenery. */
-  private sortPlayerByFeet(y = this.player.y, mound = this.moundBelowPlayer()): void {
-    // On top of a mound, the player is in front of the whole mound.
-    const feetY = Math.max(y + FEET_OFFSET, mound ? mound.mapY : 0);
+  private sortPlayerByFeet(y = this.player.y, ledge = this.ledgeBelowPlayer()): void {
+    // On top of a mound or a platform, the player is in front of all of it.
+    const ledgeY = ledge ? (ledge.image.depth - DEPTH.standing) * 1000 : 0;
+    const feetY = Math.max(y + FEET_OFFSET, ledgeY);
     // While the camera moves, near scenery is drawn in front of the ground. A player who stands
     // that near moves along, to stay in front of the scenery that is farther away.
     const isNear = this.view === 'changing' && feetY > this.bandTop + NEAR_SCENERY_TOP;
@@ -886,7 +999,7 @@ export class MainScene extends Phaser.Scene {
     }));
   }
 
-  /** Scatters pits and mounds over the map, with the same bumps as the side-view ground. */
+  /** Scatters pits, mounds and platforms over the map, with the same bumps as the side-view ground. */
   private createTerrain(): void {
     // Read how far the bumps stick out from the edge tile, for each of its 16 rows.
     const tileset = this.textures.getFrame('tileset');
@@ -914,6 +1027,13 @@ export class MainScene extends Phaser.Scene {
     this.mounds = terrain.mounds.map((placement, index) =>
       this.createMound(placement, `mound-${index}`, bumps),
     );
+    this.floaters = scatterPlatforms(
+      MAP_SIZE,
+      LEVEL_PIXEL_HEIGHT,
+      TILE,
+      this.pits,
+      this.mounds,
+    ).map((placement, index) => this.createFloater(placement, `platform-${index}`));
   }
 
   /** Scatters grass over the top-down floor, in the same color as the grass on the mounds. */
@@ -946,7 +1066,6 @@ export class MainScene extends Phaser.Scene {
 
   private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
     const { x, width, top, mapY } = placement;
-    const tileset = this.textures.getFrame('tileset');
     // Every mound gets at least one gap, away from the ends where the edge is hard to see.
     const firstGap = Phaser.Math.Between(1, width - 2);
     const frontGaps: boolean[] = Array.from({ length: width }, (_, column) => column === firstGap);
@@ -962,12 +1081,7 @@ export class MainScene extends Phaser.Scene {
       length: (width * TILE * OVAL_FLATNESS) / 2,
       wall: (GROUND_ROW - top) * TILE,
       bumps,
-      hasGrass: (grassX, grassY) => {
-        const tile = this.grassTile(x + Math.floor(grassX / TILE));
-        const tileX = (tile % TILESET_COLUMNS) * TILE + (grassX % TILE);
-        const tileY = (Math.floor(tile / TILESET_COLUMNS) + 1) * TILE - 1 - grassY;
-        return this.isPixelVisible(tileset, tileX, tileY);
-      },
+      hasGrass: this.grassFrom(x),
     };
 
     if (this.textures.exists(key)) {
@@ -980,6 +1094,47 @@ export class MainScene extends Phaser.Scene {
       .setOrigin(0.5, size.baseY / size.height)
       .setDepth(DEPTH.standing + mapY / 1000);
     return { ...placement, image, band: 'inside', shape, texture, drawnTilt: -1 };
+  }
+
+  private createFloater(placement: PlatformPlacement, key: string): Platform {
+    const { type, x, width, mapY } = placement;
+    const tiles: number[][] = PLATFORM_TILES[type];
+    const shape: PlatformShape = {
+      width: width * TILE,
+      length: (width * TILE * OVAL_FLATNESS) / 2,
+      drop: tiles.length * TILE,
+      hasDirt: (dirtX, dirtY) =>
+        this.isTilePixelVisible(
+          tiles[Math.floor(dirtY / TILE)][Math.floor(dirtX / TILE)],
+          dirtX % TILE,
+          dirtY % TILE,
+        ),
+      hasGrass: this.grassFrom(x),
+    };
+
+    if (this.textures.exists(key)) {
+      this.textures.remove(key);
+    }
+    const size = measurePlatform(shape);
+    const texture = this.textures.createCanvas(key, size.width, size.height)!;
+    const image = this.add
+      .image((x + width / 2) * TILE, mapY, key)
+      .setOrigin(0.5, size.topY / size.height)
+      // Anyone under the platform is behind the picture, so sort by the front edge.
+      .setDepth(DEPTH.standing + (mapY + shape.length + PLAYER_FEET.height) / 1000);
+    return { ...placement, image, band: 'inside', shape, texture, drawnTilt: -1 };
+  }
+
+  /** Looks up the pixels of the grass that starts at a column of the level. */
+  private grassFrom(column: number): (x: number, y: number) => boolean {
+    return (x, y) =>
+      this.isTilePixelVisible(this.grassTile(column + Math.floor(x / TILE)), x % TILE, TILE - 1 - y);
+  }
+
+  private isTilePixelVisible(tile: number, x: number, y: number): boolean {
+    const tileX = (tile % TILESET_COLUMNS) * TILE;
+    const tileY = Math.floor(tile / TILESET_COLUMNS) * TILE;
+    return this.isPixelVisible(this.textures.getFrame('tileset'), tileX + x, tileY + y);
   }
 
   private grassTile(column: number): number {
@@ -1026,6 +1181,7 @@ export class MainScene extends Phaser.Scene {
     this.scenery = scatterScenery(MAP_SIZE, TILE, [
       ...this.pits,
       ...this.mounds,
+      ...this.floaters,
     ]).map((placement) => ({
       ...placement,
       sideX: placement.x,
@@ -1110,13 +1266,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    const pitPlatforms = pits
-      .filter(({ width }) => width in PIT_PLATFORMS)
-      .map(({ x, width, top }) => {
-        const { type, offset } = PIT_PLATFORMS[width];
-        return { type, x: x + offset, y: top - 1 };
-      });
-    for (const { type, x, y } of [...PLATFORMS, ...pitPlatforms]) {
+    for (const { type, x, top: y } of this.floaters.filter(({ band }) => band === 'inside')) {
       platforms.putTilesAt(PLATFORM_TILES[type], x, y);
       // Only the top edge is solid, so the player can jump up through the platform.
       PLATFORM_TILES[type][0].forEach((_, column) => {
