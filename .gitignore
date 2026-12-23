@@ -17,3 +17,7 @@ Desktop.ini
 # Logs and temporary files
 *.log
 *.tmp
+
+# Dependencies and build output
+node_modules/
+dist/
