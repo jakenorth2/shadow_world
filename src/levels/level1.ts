@@ -94,8 +94,8 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   // Buildings. The house is as shallow as the trees. The arch has two pillars with a passage between them.
   house: [{ x: 3, width: 154, depth: 10 }],
   arch: [
-    { x: 0, width: 16, depth: 24 },
-    { x: 42, width: 17, depth: 24 },
+    { x: 0, width: 16, depth: 8 },
+    { x: 42, width: 17, depth: 8 },
   ],
 };
 
