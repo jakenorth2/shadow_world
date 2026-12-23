@@ -25,6 +25,7 @@ import {
 import {
   HEIGHT_FROM_ABOVE,
   OUTLINE_COLOR as GRASS_COLOR,
+  WALL_COLOR,
   drawMound,
   measureMound,
   type MoundShape,
@@ -79,8 +80,8 @@ const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
 const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 
 const FLOOR_COLOR = 0x000000;
-/** Matches the backdrop that is visible through the pits in the side view. */
-const PIT_COLOR = '#82442b';
+/** Share of the grass clumps that are missing along the front edge of a mound. */
+const MOUND_GRASS_GAPS = 0.35;
 /** How far pits and mounds outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
@@ -930,7 +931,17 @@ export class MainScene extends Phaser.Scene {
   private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
     const { x, width, top, mapY } = placement;
     const tileset = this.textures.getFrame('tileset');
+    // Every mound gets at least one gap, away from the ends where the edge is hard to see.
+    const firstGap = Phaser.Math.Between(1, width - 2);
+    const frontGaps: boolean[] = Array.from({ length: width }, (_, column) => column === firstGap);
+    // Two gaps are never side by side, so the grass is only missing one clump at a time.
+    for (let column = 0; column < width; column++) {
+      if (!frontGaps[column - 1] && !frontGaps[column + 1] && Math.random() < MOUND_GRASS_GAPS) {
+        frontGaps[column] = true;
+      }
+    }
     const shape: MoundShape = {
+      frontGaps,
       width: width * TILE,
       length: (width * TILE * OVAL_FLATNESS) / 2,
       wall: (GROUND_ROW - top) * TILE,
@@ -963,7 +974,7 @@ export class MainScene extends Phaser.Scene {
     const height = Math.round(width * OVAL_FLATNESS);
     const texture = this.textures.createCanvas(key, width, height)!;
     const context = texture.getContext();
-    context.fillStyle = PIT_COLOR;
+    context.fillStyle = `rgb(${WALL_COLOR.join(', ')})`;
 
     // Measure along the edge of the oval, so that the bumps have the same size all the way round.
     const outline = new Phaser.Curves.Ellipse(0, 0, width / 2, height / 2);

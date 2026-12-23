@@ -8,7 +8,8 @@ export const HEIGHT_FROM_ABOVE = 0.6;
 type Color = readonly [number, number, number];
 /** Color of the outline, and of all grass that grows on the black top-down ground. */
 export const OUTLINE_COLOR: Color = [0xb4, 0x5f, 0x30];
-const WALL_COLOR: Color = [0x3a, 0x1e, 0x14];
+/** Color of the dirt on the sides of the mounds, and inside the pits. */
+export const WALL_COLOR: Color = [0x3a, 0x1e, 0x14];
 const BLACK: Color = [0, 0, 0];
 
 enum Part {
@@ -28,6 +29,8 @@ export interface MoundShape {
   bumps: number[];
   /** Whether the grass has a pixel at `x` along the mound and `y` pixels above its foot. */
   hasGrass: (x: number, y: number) => boolean;
+  /** For each 16-pixel clump along the front edge of the top, whether the grass is missing. */
+  frontGaps: boolean[];
 }
 
 /** Size of the picture that `drawMound` needs, and the row of the middle of the mound's base. */
@@ -41,7 +44,7 @@ export function measureMound({ width, length, wall }: MoundShape) {
  * from the side view. At 1 the area is an oval mound with a dirt wall, seen from above.
  */
 export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, tilt: number): void {
-  const { width: moundWidth, bumps, hasGrass } = shape;
+  const { width: moundWidth, bumps, hasGrass, frontGaps } = shape;
   const { width, height, baseY } = measureMound(shape);
   const wall = Math.round(shape.wall * (1 - (1 - HEIGHT_FROM_ABOVE) * tilt));
   const length = shape.length * tilt;
@@ -73,7 +76,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     // Grass along the front edge, and a few tufts spread over the top.
     const tuftColumn = Math.floor(x / 16);
     for (const [row, position] of [1, 0.45, -0.1, -0.6].entries()) {
-      const isTuft = row === 0 || (tuftColumn + row * 2) % 3 === 0;
+      const isTuft = row === 0 ? !frontGaps[tuftColumn] : (tuftColumn + row * 2) % 3 === 0;
       if (!isTuft || (row > 0 && Math.hypot(across, position) > 0.85)) {
         continue;
       }
@@ -99,6 +102,8 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   const paint = (index: number, color: Color, brightness: number, alpha: number) => {
     image.data.set([...color.map((value) => value * brightness), alpha * 255], index * 4);
   };
+  const isTop = (part: Part | undefined) =>
+    part === Part.Top || part === Part.Grass || part === Part.BrightGrass;
   for (let index = 0; index < parts.length; index++) {
     const part: Part = parts[index];
     if (part === Part.Wall) {
@@ -109,12 +114,13 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
       paint(index, BLACK, 1, 1);
     } else {
       const x = index % width;
-      const touchesMound =
-        (x > 0 && parts[index - 1] !== Part.Empty) ||
-        (x < width - 1 && parts[index + 1] !== Part.Empty) ||
-        (parts[index - width] ?? Part.Empty) !== Part.Empty ||
-        (parts[index + width] ?? Part.Empty) !== Part.Empty;
-      if (touchesMound) {
+      // Only the top has an outline. The brown wall stands out from the ground without one.
+      const touchesTop =
+        (x > 0 && isTop(parts[index - 1])) ||
+        (x < width - 1 && isTop(parts[index + 1])) ||
+        isTop(parts[index - width]) ||
+        isTop(parts[index + width]);
+      if (touchesTop) {
         paint(index, OUTLINE_COLOR, 1, tilt);
       }
     }
