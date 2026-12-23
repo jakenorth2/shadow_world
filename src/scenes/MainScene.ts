@@ -81,6 +81,10 @@ const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
 const TOP_DOWN_FEET_Y = LEVEL_PIXEL_HEIGHT / 2 + FEET_OFFSET;
 /** How far the ground slides down: enough to push the highest ground off the screen. */
 const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - Math.min(...GROUND.map(({ top }) => top)) * TILE;
+/** Ground rows of the areas that rise above the lowest ground, without duplicates. */
+const GROUND_ROWS = GROUND.map(({ top }) => top);
+const RAISED_ROWS = [...new Set(GROUND_ROWS)].filter((top) => top < Math.max(...GROUND_ROWS));
+
 /** How far scenery below the window slides down: more than the tallest piece. */
 const NEAR_SCENERY_SLIDE =
   Math.max(...Object.values(SCENERY_FRAMES).map(({ height }) => height)) + TILE;
@@ -149,6 +153,8 @@ export class MainScene extends Phaser.Scene {
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
   private platforms!: Phaser.Tilemaps.TilemapLayer;
+  /** Grass on the raised areas, by ground row. It rises with the floor when the view changes. */
+  private raisedGrass = new Map<number, Phaser.Tilemaps.TilemapLayer>();
   private groundCollider!: Phaser.Physics.Arcade.Collider;
   private sceneryCollider!: Phaser.Physics.Arcade.Collider;
   private viewButton!: Phaser.GameObjects.Text;
@@ -420,6 +426,12 @@ export class MainScene extends Phaser.Scene {
       layer.setVisible(tilt < 1);
     }
     this.platforms.setAlpha(Math.max(0, 1 - 2 * tilt));
+    for (const [top, layer] of this.raisedGrass) {
+      // Stay on the far edge of the floor, which is behind the scenery once the camera moves.
+      layer.y = this.bandTop + this.farEdge(top, tilt) - top * TILE;
+      layer.setDepth(tilt > 0 ? DEPTH.pits : DEPTH.tiles);
+      layer.setVisible(tilt < 1);
+    }
 
     const pitsInside = this.pits.filter(({ band }) => band === 'inside');
     // The floor grows upwards from the top edge of the ground.
@@ -427,7 +439,7 @@ export class MainScene extends Phaser.Scene {
     if (tilt > 0) {
       this.floor.fillStyle(FLOOR_COLOR);
       for (const { x, width, top } of [...this.groundAreas, ...pitsInside]) {
-        const farEdge = Math.round(top * TILE * (1 - tilt));
+        const farEdge = this.farEdge(top, tilt);
         const nearEdge = top * TILE + slide;
         this.floor.fillRect(x * TILE, farEdge, width * TILE, nearEdge - farEdge);
       }
@@ -467,6 +479,11 @@ export class MainScene extends Phaser.Scene {
     this.hint.y = this.bandTop + TILE;
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
+  }
+
+  /** Height on the screen of the far edge of the floor, which rises from the ground row `top`. */
+  private farEdge(top: number, tilt: number): number {
+    return Math.round(top * TILE * (1 - tilt));
   }
 
   /** Finds where the player should stand in the side view, avoiding pits. */
@@ -785,12 +802,13 @@ export class MainScene extends Phaser.Scene {
     this.details = createLayer('details');
     this.ground = createLayer('ground');
     this.platforms = createLayer('platforms');
+    this.raisedGrass = new Map(RAISED_ROWS.map((top) => [top, createLayer(`grass-${top}`)]));
   }
 
   /** Builds the side-view ground again, with holes for the pits in the current band. */
   private buildGround(): void {
     const { ground, details, platforms } = this;
-    for (const layer of [ground, details, platforms]) {
+    for (const layer of [ground, details, platforms, ...this.raisedGrass.values()]) {
       layer.fill(-1);
     }
 
@@ -798,8 +816,9 @@ export class MainScene extends Phaser.Scene {
     this.groundAreas = cutPits(pits);
     for (const { x, width, top } of this.groundAreas) {
       ground.fill(GROUND_TILE, x, top, width, LEVEL_HEIGHT - top);
+      const grass = this.raisedGrass.get(top) ?? details;
       for (let column = x; column < x + width; column++) {
-        details.putTileAt(GRASS_TILES[(column * 5) % GRASS_TILES.length], column, top - 1);
+        grass.putTileAt(GRASS_TILES[(column * 5) % GRASS_TILES.length], column, top - 1);
       }
     }
     ground.setCollision(GROUND_TILE);
