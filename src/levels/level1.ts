@@ -126,6 +126,13 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
 };
 
 /**
+ * The top of the arch in the top-down view: solid, with room to walk below. In pixels: `bottom` and
+ * `top` are heights above the ground, `x` and `width` are the opening between the pillars, and
+ * `depth` is how far the top reaches back from the front of the arch.
+ */
+export const ARCH_TOP = { x: 16, width: 26, depth: 8, bottom: 44, top: 59 };
+
+/**
  * Parts of the scenery that hang over the ground beside the base, and also cast a shadow, in pixels.
  * `x` is the middle, measured from the left edge of the piece, and `y` from the front of the piece.
  */

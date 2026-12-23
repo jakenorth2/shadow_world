@@ -6,6 +6,7 @@ import {
   PIT_COUNTS,
   PLATFORM_TILES,
   PLAYER_START,
+  ARCH_TOP,
   SCENERY_BASES,
   SCENERY_FRAMES,
   SCENERY_OVERHANGS,
@@ -95,6 +96,10 @@ const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
 /** In the top-down view only the feet collide, so the player can stand close behind things. */
 const PLAYER_FEET = { x: 28, y: 43, width: 8, height: 5 };
+/** How high the player can jump under an arch before the head hits the top of the arch, in pixels. */
+const ARCH_HEADROOM = ARCH_TOP.bottom - PLAYER_BODY.height;
+/** Height that takes the player over an arch from above: just out of reach of a single jump. */
+const ARCH_CLEARANCE = Math.max(ARCH_TOP.top, JUMP_HEIGHT + 1);
 
 /** Background layers from back to front. Higher scroll values look closer. */
 const BACKGROUNDS = [
@@ -239,6 +244,8 @@ interface SceneryPiece extends SceneryPlacement {
   /** Dirt that covers the flat bottom of the piece in the top-down view. */
   footing: Phaser.GameObjects.Image;
   zones: Phaser.GameObjects.Zone[];
+  /** The one of the solid areas that the player can walk under. */
+  archTop?: Phaser.GameObjects.Zone;
   /** How far the solid base reaches back from `floorY`. */
   baseDepth: number;
   band: Band;
@@ -552,12 +559,34 @@ export class MainScene extends Phaser.Scene {
   /** Whether the player is high enough to pass over a solid area, or is already on the way across. */
   private canCross(base: Phaser.GameObjects.Zone): boolean {
     const piece = this.scenery.find(({ zones }) => zones.includes(base));
-    return piece !== undefined && (piece === this.crossing || this.isAboveLowScenery(piece));
+    if (!piece) {
+      return false;
+    }
+    const isBelowArch = base === piece.archTop && this.height <= ARCH_HEADROOM;
+    return isBelowArch || piece === this.crossing || this.isAboveScenery(piece);
   }
 
-  private isAboveLowScenery({ frame }: SceneryPiece): boolean {
+  /** Whether the player is high enough to pass over a piece of scenery that can be jumped over. */
+  private isAboveScenery({ frame }: SceneryPiece): boolean {
     const { height } = SCENERY_FRAMES[frame];
+    if (frame === 'arch') {
+      return this.height >= ARCH_CLEARANCE;
+    }
     return height <= LOW_SCENERY_HEIGHT && this.height >= height;
+  }
+
+  /** Whether the feet are in the opening of an arch, and not on the way over the arch. */
+  private isInArch(): boolean {
+    const { position, width, height } = this.player.body;
+    return this.scenery.some(
+      (piece) =>
+        piece.archTop &&
+        piece !== this.crossing &&
+        position.x + width > piece.archTop.x &&
+        position.x < piece.archTop.x + piece.archTop.width &&
+        position.y + height > piece.archTop.y &&
+        position.y < piece.archTop.y + piece.archTop.height,
+    );
   }
 
   /** Follows a jump over low scenery, and moves a player who comes down too early off the piece. */
@@ -573,11 +602,11 @@ export class MainScene extends Phaser.Scene {
       );
     if (!findBase(this.crossing)) {
       this.crossing = this.scenery.find(
-        (piece) => this.isAboveLowScenery(piece) && findBase(piece),
+        (piece) => this.isAboveScenery(piece) && findBase(piece),
       );
     }
     const base = findBase(this.crossing);
-    if (this.crossing && base && !this.isAboveLowScenery(this.crossing)) {
+    if (this.crossing && base && !this.isAboveScenery(this.crossing)) {
       const isBehind = center.y < base.y + base.height / 2;
       this.player.setVelocityY(isBehind ? -SLIDE_OFF_SPEED : SLIDE_OFF_SPEED);
     }
@@ -617,6 +646,11 @@ export class MainScene extends Phaser.Scene {
     this.climbSpeed =
       this.dash ? 0 : Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
     this.height += this.climbSpeed * seconds;
+    if (this.height > ARCH_HEADROOM && this.isInArch()) {
+      // The head hits the top of the arch.
+      this.height = ARCH_HEADROOM;
+      this.climbSpeed = Math.min(this.climbSpeed, 0);
+    }
     const inAir = this.height > support;
     if (!inAir) {
       this.height = support;
@@ -1220,7 +1254,9 @@ export class MainScene extends Phaser.Scene {
         right > base.x &&
         left < base.x + base.width &&
         feetY > base.y &&
-        top < base.y + base.height,
+        top < base.y + base.height &&
+        // The opening of an arch is free to stand in.
+        !this.scenery.some(({ archTop }) => archTop === base),
     );
     // The feet overlap an oval if their nearest point to the middle is inside the oval.
     const onPit = this.pits.some((pit) =>
@@ -1684,6 +1720,11 @@ export class MainScene extends Phaser.Scene {
       baseDepth: Math.max(...SCENERY_BASES[placement.frame].map(({ depth }) => depth)),
       band: 'inside',
     }));
+    for (const piece of this.scenery.filter(({ frame }) => frame === 'arch')) {
+      const { x, width, depth } = ARCH_TOP;
+      piece.archTop = this.createSolidZone(piece.x + x, piece.floorY - depth, width, depth);
+      piece.zones.push(piece.archTop);
+    }
     this.bases = this.scenery.flatMap(({ zones }) => zones);
     this.fire = new Fire(this, DEPTH.groundLight);
 
@@ -1697,13 +1738,20 @@ export class MainScene extends Phaser.Scene {
 
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
   private createSceneryBases({ frame, x, floorY }: SceneryPlacement): Phaser.GameObjects.Zone[] {
-    return SCENERY_BASES[frame].map((base) => {
-      const zone = this.add
-        .zone(x + base.x, floorY - base.depth, base.width, base.depth)
-        .setOrigin(0);
-      this.physics.add.existing(zone, true);
-      return zone;
-    });
+    return SCENERY_BASES[frame].map((base) =>
+      this.createSolidZone(x + base.x, floorY - base.depth, base.width, base.depth),
+    );
+  }
+
+  private createSolidZone(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Phaser.GameObjects.Zone {
+    const zone = this.add.zone(x, y, width, height).setOrigin(0);
+    this.physics.add.existing(zone, true);
+    return zone;
   }
 
   private createTiles(): void {
