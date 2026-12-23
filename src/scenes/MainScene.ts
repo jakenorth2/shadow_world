@@ -1,72 +1,434 @@
 import * as Phaser from 'phaser';
+import {
+  GROUND,
+  LEVEL_HEIGHT,
+  LEVEL_WIDTH,
+  PLATFORMS,
+  PLATFORM_TILES,
+  PLAYER_START,
+  SCENERY,
+  SCENERY_FRAMES,
+} from '../levels/level1';
 
-const PLAYER_SPEED = 260;
-const PLAYER_SCALE = 3;
+const TILE = 16;
+const WALK_SPEED = 110;
+const JUMP_SPEED = 330;
+/** Upward speed left when the jump key is released early, which makes a shorter jump. */
+const SHORT_JUMP_SPEED = 120;
+const MAX_FALL_SPEED = 380;
+/** The player can still jump this long after walking off an edge (milliseconds). */
+const COYOTE_TIME = 80;
+/** A jump pressed this long before landing still counts (milliseconds). */
+const JUMP_BUFFER = 100;
+
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
-/** Area of the 64x48 frame that the character's body fills, in unscaled pixels. */
+/** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
 
-/** Starter scene: the player idles, and walks with the arrow keys. */
+/** Background layers from back to front. Higher scroll values look closer. */
+const BACKGROUNDS = [
+  { key: 'bg-1', file: 'bg_1.png', scroll: 0.05 },
+  { key: 'bg-2', file: 'bg_2.png', scroll: 0.15 },
+  { key: 'bg-3', file: 'bg_3.png', scroll: 0.3 },
+  { key: 'bg-4', file: 'bg_4.png', scroll: 0.5 },
+];
+
+/** Tile numbers in tileset.png. */
+const GROUND_TILE = 109;
+const LEFT_EDGE_TILE = 108;
+const RIGHT_EDGE_TILE = 110;
+const GRASS_TILES = [28, 29, 30, 28, 31, 29, 30, 32];
+
+const LEVEL_PIXEL_WIDTH = LEVEL_WIDTH * TILE;
+const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
+
+const FLOOR_COLOR = 0x000000;
+/** Length of the change between the side view and the top-down view (milliseconds). */
+const VIEW_CHANGE_TIME = 1500;
+/** Where the player's feet end up when the view changes to top-down. */
+const TOP_DOWN_FEET_Y = 165;
+/** Distance from the middle of the player frame to the feet. */
+const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
+/** How far the ground slides down: enough to push the highest ground off the screen. */
+const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - Math.min(...GROUND.map(({ top }) => top)) * TILE;
+
+/** Drawing order. Scenery and the top-down player are sorted by where they stand. */
+const DEPTH = { background: 0, floor: 1, standing: 10, tiles: 20, sidePlayer: 30, button: 100 };
+
+type View = 'side' | 'changing' | 'topDown';
+
+/** The level, which can be played from the side or, after a camera tilt, from above. */
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
+  private scenery: { image: Phaser.GameObjects.Image; sideY: number; floorY: number }[] = [];
+  private hint!: Phaser.GameObjects.Text;
+  private floor!: Phaser.GameObjects.Graphics;
+  private ground!: Phaser.Tilemaps.TilemapLayer;
+  private details!: Phaser.Tilemaps.TilemapLayer;
+  private platforms!: Phaser.Tilemaps.TilemapLayer;
+  private groundCollider!: Phaser.Physics.Arcade.Collider;
+  private viewButton!: Phaser.GameObjects.Text;
+  private view: View = 'side';
+  private lastOnGround = -Infinity;
+  private lastJumpPress = -Infinity;
 
   constructor() {
     super('MainScene');
   }
 
   preload(): void {
-    this.load.setPath('assets/Player/Sprite Sheet');
-    this.load.spritesheet('player-idle', 'player_idle.png', PLAYER_FRAME);
-    this.load.spritesheet('player-walk', 'player_walk.png', PLAYER_FRAME);
-    this.load.setPath();
+    for (const { key, file } of BACKGROUNDS) {
+      this.load.image(key, `assets/Backgrounds/Contry/${file}`);
+    }
+    this.load.image('tileset', 'assets/Tilesets/tileset.png');
+    this.load.image('scenery', 'assets/Tilesets/foreground.png');
+
+    for (const name of ['idle', 'walk', 'jump']) {
+      this.load.spritesheet(
+        `player-${name}`,
+        `assets/Player/Sprite Sheet/player_${name}.png`,
+        PLAYER_FRAME,
+      );
+    }
   }
 
   create(): void {
-    const { width, height } = this.scale;
+    this.createBackgrounds();
+    this.floor = this.add.graphics().setDepth(DEPTH.floor);
+    this.createScenery();
+    this.createTiles();
+    this.createPlayer();
+    this.createViewButton();
+    this.groundCollider = this.physics.add.collider(this.player, [this.ground, this.platforms]);
 
-    this.add
-      .text(width / 2, 40, 'shadow_world: move with the arrow keys', {
-        fontFamily: 'sans-serif',
-        fontSize: '20px',
-        color: '#14142b',
-      })
-      .setOrigin(0.5);
-
-    this.anims.create({
-      key: 'idle',
-      frames: this.anims.generateFrameNumbers('player-idle'),
-      frameRate: 3,
-      repeat: -1,
-    });
-    this.anims.create({
-      key: 'walk',
-      frames: this.anims.generateFrameNumbers('player-walk'),
-      frameRate: 12,
-      repeat: -1,
-    });
-
-    this.player = this.physics.add.sprite(width / 2, height / 2, 'player-idle');
-    this.player.setScale(PLAYER_SCALE);
-    this.player.body.setSize(PLAYER_BODY.width, PLAYER_BODY.height, false);
-    this.player.body.setOffset(PLAYER_BODY.x, PLAYER_BODY.y);
-    this.player.setCollideWorldBounds(true);
-    this.player.play('idle');
+    this.physics.world.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
+    this.cameras.main.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
+    this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
     this.cursors = this.input.keyboard!.createCursorKeys();
+    this.applyTilt(0);
+    this.startView('side');
   }
 
-  update(): void {
-    const x = Number(this.cursors.right.isDown) - Number(this.cursors.left.isDown);
+  update(time: number): void {
+    if (this.view === 'side') {
+      this.updateSideView(time);
+    } else if (this.view === 'topDown') {
+      this.updateTopDownView();
+    }
+
+    for (const { image, scroll } of this.backgrounds) {
+      image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
+    }
+  }
+
+  private updateSideView(time: number): void {
+    const { up, space } = this.cursors;
+    const body = this.player.body;
+    const onGround = body.blocked.down;
+
+    const direction = this.horizontalInput();
+    this.player.setVelocityX(direction * WALK_SPEED);
+
+    if (onGround) {
+      this.lastOnGround = time;
+    }
+    const upPressed = Phaser.Input.Keyboard.JustDown(up);
+    const spacePressed = Phaser.Input.Keyboard.JustDown(space);
+    if (upPressed || spacePressed) {
+      this.lastJumpPress = time;
+    }
+    if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
+      this.player.setVelocityY(-JUMP_SPEED);
+      this.lastJumpPress = -Infinity;
+      this.lastOnGround = -Infinity;
+    } else if (!up.isDown && !space.isDown && body.velocity.y < -SHORT_JUMP_SPEED) {
+      this.player.setVelocityY(-SHORT_JUMP_SPEED);
+    }
+
+    if (!onGround || body.velocity.y < 0) {
+      this.player.play('jump', true);
+    } else {
+      this.player.play(direction !== 0 ? 'walk' : 'idle', true);
+    }
+
+    if (this.player.y > LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
+      this.respawn();
+    }
+  }
+
+  private updateTopDownView(): void {
+    const x = this.horizontalInput();
     const y = Number(this.cursors.down.isDown) - Number(this.cursors.up.isDown);
-    const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(PLAYER_SPEED);
+    const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(WALK_SPEED);
 
     this.player.setVelocity(velocity.x, velocity.y);
     this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
+    this.sortPlayerByFeet();
+  }
 
+  /** Returns -1 for left, 1 for right or 0, and turns the player to face that way. */
+  private horizontalInput(): number {
+    const direction = Number(this.cursors.right.isDown) - Number(this.cursors.left.isDown);
     // The artwork faces left, so mirror it when the player moves right.
-    if (x !== 0) {
-      this.player.setFlipX(x > 0);
+    if (direction !== 0) {
+      this.player.setFlipX(direction > 0);
     }
+    return direction;
+  }
+
+  /** Starts the camera tilt from the current view to the other view. */
+  private changeView(): void {
+    if (this.view === 'changing') {
+      return;
+    }
+    const target = this.view === 'side' ? 'topDown' : 'side';
+    this.view = 'changing';
+    this.player.setVelocity(0, 0);
+    this.player.body.enable = false;
+    this.player.play('idle', true);
+
+    const from = { x: this.player.x, y: this.player.y };
+    const to =
+      target === 'topDown'
+        ? { x: from.x, y: TOP_DOWN_FEET_Y - FEET_OFFSET }
+        : this.nearestGroundPosition(from.x);
+
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: VIEW_CHANGE_TIME,
+      ease: 'Sine.easeInOut',
+      onUpdate: (tween) => {
+        const progress = tween.getValue() ?? 0;
+        this.applyTilt(target === 'topDown' ? progress : 1 - progress);
+        this.player.setPosition(
+          Phaser.Math.Linear(from.x, to.x, progress),
+          Phaser.Math.Linear(from.y, to.y, progress),
+        );
+        this.sortPlayerByFeet();
+      },
+      onComplete: () => {
+        this.applyTilt(target === 'topDown' ? 1 : 0);
+        this.player.body.reset(to.x, to.y);
+        this.player.body.enable = true;
+        this.startView(target);
+      },
+    });
+  }
+
+  /** Switches the controls and physics to a view once the camera has arrived there. */
+  private startView(view: 'side' | 'topDown'): void {
+    const isSide = view === 'side';
+    this.view = view;
+    this.lastOnGround = -Infinity;
+    this.lastJumpPress = -Infinity;
+    // Forget a jump key that was pressed while the camera was moving.
+    this.cursors.up.reset();
+    this.cursors.space.reset();
+
+    this.groundCollider.active = isSide;
+    this.player.body.setAllowGravity(isSide);
+    // In the side view the player can fall into pits, so the bottom edge is open.
+    this.physics.world.setBoundsCollision(true, true, !isSide, !isSide);
+    if (isSide) {
+      this.player.setDepth(DEPTH.sidePlayer);
+    }
+    this.viewButton.setText(isSide ? 'Top-down view' : 'Side view');
+  }
+
+  /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
+  private applyTilt(tilt: number): void {
+    const { height } = this.scale;
+
+    // The background leaves through the top of the screen, with the farthest layer first.
+    for (const { image, scroll } of this.backgrounds) {
+      image.y = Math.round(-height * tilt * (1.5 - scroll));
+    }
+
+    // The ground slides down, and the platforms fade out on the way.
+    const slide = Math.round(GROUND_SLIDE * tilt);
+    this.ground.y = slide;
+    this.details.y = slide;
+    this.platforms.y = slide;
+    this.platforms.setAlpha(Math.max(0, 1 - 2 * tilt));
+
+    // The floor grows upwards from the top edge of the ground.
+    this.floor.clear();
+    if (tilt > 0) {
+      this.floor.fillStyle(FLOOR_COLOR);
+      for (const { x, width, top } of this.floorStrips()) {
+        const farEdge = Math.round(top * TILE * (1 - tilt));
+        const nearEdge = top * TILE + slide;
+        this.floor.fillRect(x * TILE, farEdge, width * TILE, nearEdge - farEdge);
+      }
+    }
+
+    for (const { image, sideY, floorY } of this.scenery) {
+      const y = Phaser.Math.Linear(sideY, floorY, tilt);
+      image.y = Math.round(y);
+      image.setDepth(DEPTH.standing + y / 1000);
+    }
+    this.hint.setAlpha(1 - tilt);
+  }
+
+  /** The ground areas, plus strips that close the pits between them. */
+  private floorStrips(): { x: number; width: number; top: number }[] {
+    return GROUND.flatMap((area, index) => {
+      const next = GROUND[index + 1];
+      const end = area.x + area.width;
+      if (!next || next.x === end) {
+        return [area];
+      }
+      return [area, { x: end, width: next.x - end, top: Math.max(area.top, next.top) }];
+    });
+  }
+
+  /** Finds where the player should stand in the side view, avoiding pits. */
+  private nearestGroundPosition(x: number): { x: number; y: number } {
+    const margin = PLAYER_BODY.width;
+    const spots = GROUND.map((area) => ({
+      x: Phaser.Math.Clamp(x, area.x * TILE + margin, (area.x + area.width) * TILE - margin),
+      y: area.top * TILE - FEET_OFFSET,
+    }));
+    return spots.reduce((best, spot) =>
+      Math.abs(spot.x - x) < Math.abs(best.x - x) ? spot : best,
+    );
+  }
+
+  /** Draws the player in front of scenery that stands farther away, and behind nearer scenery. */
+  private sortPlayerByFeet(): void {
+    this.player.setDepth(DEPTH.standing + (this.player.y + FEET_OFFSET + 0.5) / 1000);
+  }
+
+  private createViewButton(): void {
+    this.viewButton = this.add
+      .text(this.scale.width - 8, 8, '', {
+        fontFamily: 'monospace',
+        fontSize: '10px',
+        color: '#f4d873',
+        backgroundColor: '#3b1c12',
+        padding: { x: 6, y: 4 },
+      })
+      .setOrigin(1, 0)
+      .setScrollFactor(0)
+      .setDepth(DEPTH.button)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerover', () => this.viewButton.setColor('#ffffff'))
+      .on('pointerout', () => this.viewButton.setColor('#f4d873'))
+      .on('pointerdown', () => this.changeView());
+  }
+
+  private createBackgrounds(): void {
+    const { width, height } = this.scale;
+    this.backgrounds = BACKGROUNDS.map(({ key, scroll }) => ({
+      image: this.add
+        .tileSprite(0, 0, width, height, key)
+        .setOrigin(0)
+        .setScrollFactor(0)
+        .setDepth(DEPTH.background),
+      scroll,
+    }));
+  }
+
+  private createScenery(): void {
+    const texture = this.textures.get('scenery');
+    for (const [name, area] of Object.entries(SCENERY_FRAMES)) {
+      if (!texture.has(name)) {
+        texture.add(name, 0, area.x, area.y, area.width, area.height);
+      }
+    }
+    this.scenery = SCENERY.map(({ frame, x, ground, floorY }) => ({
+      image: this.add.image(x * TILE, ground * TILE, 'scenery', frame).setOrigin(0, 1),
+      sideY: ground * TILE,
+      floorY,
+    }));
+
+    this.hint = this.add.text(16, 16, 'Arrow keys: walk\nUp or Space: jump', {
+      fontFamily: 'monospace',
+      fontSize: '10px',
+      color: '#3b1c12',
+    });
+    this.hint.setDepth(DEPTH.standing);
+  }
+
+  private createTiles(): void {
+    const map = this.make.tilemap({
+      width: LEVEL_WIDTH,
+      height: LEVEL_HEIGHT,
+      tileWidth: TILE,
+      tileHeight: TILE,
+    });
+    const tileset = map.addTilesetImage('tileset')!;
+    const createLayer = (name: string) =>
+      (map.createBlankLayer(name, tileset)! as Phaser.Tilemaps.TilemapLayer).setDepth(DEPTH.tiles);
+    const details = createLayer('details');
+    const ground = createLayer('ground');
+    const platforms = createLayer('platforms');
+
+    for (const { x, width, top } of GROUND) {
+      ground.fill(GROUND_TILE, x, top, width, LEVEL_HEIGHT - top);
+      for (let column = x; column < x + width; column++) {
+        details.putTileAt(GRASS_TILES[(column * 5) % GRASS_TILES.length], column, top - 1);
+      }
+    }
+    ground.setCollision(GROUND_TILE);
+
+    // Rough edges on the sides of pits and steps.
+    for (const { x, width, top } of GROUND) {
+      for (let row = top; row < LEVEL_HEIGHT; row++) {
+        if (x > 0 && !ground.hasTileAt(x - 1, row)) {
+          details.putTileAt(LEFT_EDGE_TILE, x - 1, row);
+        }
+        if (x + width < LEVEL_WIDTH && !ground.hasTileAt(x + width, row)) {
+          details.putTileAt(RIGHT_EDGE_TILE, x + width, row);
+        }
+      }
+    }
+
+    for (const { type, x, y } of PLATFORMS) {
+      platforms.putTilesAt(PLATFORM_TILES[type], x, y);
+      // Only the top edge is solid, so the player can jump up through the platform.
+      PLATFORM_TILES[type][0].forEach((_, column) => {
+        platforms.getTileAt(x + column, y)!.setCollision(false, false, true, false);
+      });
+    }
+
+    this.details = details;
+    this.ground = ground;
+    this.platforms = platforms;
+  }
+
+  private createPlayer(): void {
+    if (!this.anims.exists('idle')) {
+      const animations = [
+        { key: 'idle', frameRate: 3 },
+        { key: 'walk', frameRate: 12 },
+        { key: 'jump', frameRate: 1 },
+      ];
+      for (const { key, frameRate } of animations) {
+        this.anims.create({
+          key,
+          frames: this.anims.generateFrameNumbers(`player-${key}`),
+          frameRate,
+          repeat: -1,
+        });
+      }
+    }
+
+    this.player = this.physics.add.sprite(0, 0, 'player-idle');
+    this.player.body.setSize(PLAYER_BODY.width, PLAYER_BODY.height, false);
+    this.player.body.setOffset(PLAYER_BODY.x, PLAYER_BODY.y);
+    this.player.setMaxVelocity(WALK_SPEED, MAX_FALL_SPEED);
+    this.player.setCollideWorldBounds(true);
+    this.player.setFlipX(true);
+    this.player.play('idle');
+    this.respawn();
+  }
+
+  private respawn(): void {
+    this.player.body.reset(PLAYER_START.x * TILE, PLAYER_START.y * TILE);
   }
 }
