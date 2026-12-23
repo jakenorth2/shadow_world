@@ -1,3 +1,5 @@
+import { random, randomInteger } from '../levels/random';
+
 /** What a pixel on top of a platform made of boards shows. */
 export enum BoardMark {
   None,
@@ -10,11 +12,9 @@ export enum BoardMark {
 /** Ways in which the line between two boards can look. Every platform gets a shuffled mix. */
 const SEAM_STYLES = ['straight', 'broken', 'incomplete', 'straight', 'rough', 'broken'] as const;
 
-const between = (low: number, high: number) => low + Math.floor(Math.random() * (high - low + 1));
-
 function shuffle<T>(items: readonly T[]): T[] {
   return items
-    .map((item) => ({ item, order: Math.random() }))
+    .map((item) => ({ item, order: random() }))
     .sort((a, b) => a.order - b.order)
     .map(({ item }) => item);
 }
@@ -37,39 +37,39 @@ export function createBoards(width: number, rows: number, seams: number[]): Uint
     // A broken line has a gap on the way. An incomplete line stops before one of the ends.
     let gap = { start: 0, end: 0 };
     if (style === 'broken') {
-      const start = between(3, rows - 12);
-      gap = { start, end: start + between(4, 8) };
+      const start = randomInteger(3, rows - 12);
+      gap = { start, end: start + randomInteger(4, 8) };
     } else if (style === 'incomplete') {
-      const length = between(Math.round(rows * 0.3), Math.round(rows * 0.5));
-      gap = Math.random() < 0.5 ? { start: 0, end: length } : { start: rows - length, end: rows };
+      const length = randomInteger(Math.round(rows * 0.3), Math.round(rows * 0.5));
+      gap = random() < 0.5 ? { start: 0, end: length } : { start: rows - length, end: rows };
     }
     for (let y = 0; y < rows; y++) {
       if (y >= gap.start && y < gap.end) {
         continue;
       }
       set(seam, y, BoardMark.Seam);
-      if (style === 'rough' && Math.random() < 0.35) {
-        set(seam + (Math.random() < 0.5 ? -1 : 1), y, BoardMark.Seam);
+      if (style === 'rough' && random() < 0.35) {
+        set(seam + (random() < 0.5 ? -1 : 1), y, BoardMark.Seam);
       }
     }
   });
 
   // A few boards are cracked right across, or have a chip out of the side.
   const damaged = shuffle(seams.slice(0, -1).map((seam, index) => [seam, seams[index + 1]]));
-  damaged.slice(0, between(2, 4)).forEach(([left, right], index) => {
-    const y = between(Math.round(rows * 0.25), Math.round(rows * 0.75));
+  damaged.slice(0, randomInteger(2, 4)).forEach(([left, right], index) => {
+    const y = randomInteger(Math.round(rows * 0.25), Math.round(rows * 0.75));
     if (index % 2 === 0) {
       let crackY = y;
       for (let x = left + 1; x < right; x++) {
         set(x, crackY, BoardMark.Damage);
-        crackY += between(-1, 1);
+        crackY += randomInteger(-1, 1);
       }
     } else {
-      const length = between(2, 3);
+      const length = randomInteger(2, 3);
       for (let row = 0; row < length; row++) {
         set(left + 1, y + row, BoardMark.Damage);
       }
-      set(left + 2, y + between(0, length - 1), BoardMark.Damage);
+      set(left + 2, y + randomInteger(0, length - 1), BoardMark.Damage);
     }
   });
   return marks;

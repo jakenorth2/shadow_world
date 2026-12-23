@@ -1,3 +1,5 @@
+import { random } from '../levels/random';
+
 /** Opacity of the black shadows on the ground of the top-down view. */
 export const SHADOW_ALPHA = 0.5;
 /** Room around the ovals in a shadow picture for the uneven edge, in pixels. */
@@ -22,7 +24,7 @@ export function crumble(x: number, y: number): number {
 export function drawShadow(context: CanvasRenderingContext2D, ovals: ShadowOval[]): void {
   const { width, height } = context.canvas;
   context.fillStyle = `rgba(0, 0, 0, ${SHADOW_ALPHA})`;
-  const lumps = ovals.map(() => Array.from({ length: 3 }, () => Math.random() * 2 * Math.PI));
+  const lumps = ovals.map(() => Array.from({ length: 3 }, () => random() * 2 * Math.PI));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const isDark = ovals.some((oval, index) => {

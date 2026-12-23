@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import {
   GROUND_ROW,
+  LANE_COUNT,
   LEVEL_HEIGHT,
   LEVEL_WIDTH,
   PIT_COUNTS,
@@ -14,6 +15,8 @@ import {
   type SceneryName,
   type GroundArea,
 } from '../levels/level1';
+import { readMapSeed } from '../levels/mapSeed';
+import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import {
   OVAL_FLATNESS,
   findSideSpot,
@@ -123,6 +126,11 @@ const LEVEL_PIXEL_WIDTH = LEVEL_WIDTH * TILE;
 const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
 /** The top-down map is a square that is as wide as the side-view level. */
 const MAP_SIZE = LEVEL_PIXEL_WIDTH;
+/** Height of a lane on the top-down map, in pixels. A lane is a little higher than the screen. */
+const LANE_HEIGHT = MAP_SIZE / LANE_COUNT;
+
+/** The number of the lane at a height on the top-down map, counted from 0 in the north. */
+const laneAt = (y: number) => Phaser.Math.Clamp(Math.floor(y / LANE_HEIGHT), 0, LANE_COUNT - 1);
 
 /** Size of the player's shadow on the ground, in pixels. */
 const PLAYER_SHADOW = { width: 17, height: 8 };
@@ -179,15 +187,13 @@ const VIEW_CHANGE_TIME = 1500;
 const VIEW_JUMP_SHARE = ((2 * JUMP_SPEED) / GRAVITY) * (1000 / VIEW_CHANGE_TIME);
 /** Distance from the middle of the player frame to the feet. */
 const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
-/** Where the feet usually end up on the screen in the top-down view: the middle of the screen. */
-const TOP_DOWN_FEET_Y = LEVEL_PIXEL_HEIGHT / 2 + FEET_OFFSET;
-/** How far the ground slides down: enough to push the ground off the screen. */
-const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE;
 /** Scenery that stands lower than this in the window leaves the side view: the bottom third. */
 const NEAR_SCENERY_TOP = (LEVEL_PIXEL_HEIGHT * 2) / 3;
 /** How much that scenery grows on the way out, as if it comes towards the camera: 1 is double size. */
 const NEAR_SCENERY_GROWTH = 1;
 
+/** Color of the lines in debug mode: a cyan that nothing else in the game has. */
+const DEBUG_COLOR = 0x00ffff;
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
 const DEPTH = {
   background: 0,
@@ -200,6 +206,7 @@ const DEPTH = {
   tiles: 20,
   nearScenery: 25,
   sidePlayer: 30,
+  debug: 40,
 };
 
 type Direction = 'up' | 'down' | 'left' | 'right';
@@ -291,8 +298,18 @@ export class MainScene extends Phaser.Scene {
   private tufts: { image: Phaser.GameObjects.Image; footY: number }[] = [];
   /** The ground in the side view, with the pits and mounds in the current band. */
   private groundAreas: GroundArea[] = [];
-  /** Top edge, on the map, of the band that the side view shows. */
+  /** Top edge, on the map, of the window that the side view shows: in the middle of the lane. */
   private bandTop = 0;
+  /** Top edge of the lane that the side view shows. */
+  private laneTop = 0;
+  /** Where the camera is in the top-down view at the start or the end of a change of the view. */
+  private topDownScroll = 0;
+  /** Where the feet are on the map while the player is in the side view. */
+  private mapFeetY = 0;
+  /** Lines on the top-down floor between the lanes, for debug mode. */
+  private laneBorders: Phaser.GameObjects.Rectangle[] = [];
+  /** Everything that only debug mode shows. */
+  private debugLayer!: Phaser.GameObjects.Layer;
   /** True while the player walks behind the scenery in the side view. */
   private behindScenery = false;
   /** Pixels of the textures that were checked for overlap, by texture key. */
@@ -345,14 +362,22 @@ export class MainScene extends Phaser.Scene {
 
   create(): void {
     this.behindScenery = false;
-    this.bandTop = (MAP_SIZE - LEVEL_PIXEL_HEIGHT) / 2;
+    this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
+    const seed = readMapSeed();
     this.createBackgrounds();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
+    // Each part has its own random numbers, so that a change to one part does not move the others.
+    seedRandom(`${seed}/terrain`);
     this.createTerrain();
+    seedRandom(`${seed}/grass`);
     this.createGrass();
+    seedRandom(`${seed}/scenery`);
     this.createScenery();
+    this.createDebugLayer();
     this.createTiles();
+    this.selectLane(laneAt(this.mapFeetY));
+    this.topDownScroll = this.bandTop;
     this.createPlayer();
     this.groundCollider = this.physics.add.collider(this.player, [
       this.ground,
@@ -366,7 +391,6 @@ export class MainScene extends Phaser.Scene {
       (_player, base) => !this.canCross(base as Phaser.GameObjects.Zone),
     );
 
-    this.selectBand(this.bandTop);
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
     this.createControls();
@@ -397,6 +421,7 @@ export class MainScene extends Phaser.Scene {
     >;
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up];
     keyboard.addKey('ONE').on('down', () => this.changeView());
+    keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
   }
 
   /** Whether the arrow key or the WASD key for a direction is held down. */
@@ -750,9 +775,17 @@ export class MainScene extends Phaser.Scene {
         to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
       }
       this.sortPlayerByFeet(to.y, ledge);
+      this.topDownScroll = Phaser.Math.Clamp(
+        Math.round(to.y - LEVEL_PIXEL_HEIGHT / 2),
+        0,
+        MAP_SIZE - LEVEL_PIXEL_HEIGHT,
+      );
     } else {
-      this.selectBand(Math.round(this.cameras.main.scrollY));
+      this.topDownScroll = Math.round(this.cameras.main.scrollY);
       const ledge = this.ledgeBelowPlayer();
+      // Raised ground and platforms can reach over a border, but belong to one lane.
+      this.mapFeetY = ledge ? ledge.mapY : from.y + FEET_OFFSET;
+      this.selectLane(laneAt(this.mapFeetY));
       to = this.nearestGroundPosition(from.x);
       if (ledge && this.floaters.includes(ledge as Platform) && ledge.band === 'inside') {
         // Someone who stands on a platform stays on top.
@@ -780,6 +813,7 @@ export class MainScene extends Phaser.Scene {
       this.stopJump();
       this.player.setPosition(from.x, from.y).setScale(from.scale);
     }
+    this.moveCamera(target === 'topDown' ? 0 : 1);
     // The jump starts from the flat ground, so the way there leaves out the raised ground.
     const jumpRise = this.elevationOf(jumpTarget);
     const end = { x: to.x, y: to.y - height * HEIGHT_FROM_ABOVE + jumpRise };
@@ -871,24 +905,24 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Chooses the band of the map that the side view shows, and sorts the scenery into it. */
-  private selectBand(top: number): void {
-    this.bandTop = top;
-    this.cameras.main.setBounds(0, top, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
-    const findBand = (y: number, height: number): Band => {
-      if (y < top) {
+  /** Chooses the lane of the map that the side view shows, and sorts everything into it. */
+  private selectLane(lane: number): void {
+    this.laneTop = lane * LANE_HEIGHT;
+    this.bandTop = this.laneTop + (LANE_HEIGHT - LEVEL_PIXEL_HEIGHT) / 2;
+    const findBand = (y: number, bottom: number): Band => {
+      if (y < this.laneTop) {
         return 'above';
       }
-      return y > top + height ? 'below' : 'inside';
+      return y < bottom ? 'inside' : 'below';
     };
 
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
-      feature.band = findBand(feature.mapY, LEVEL_PIXEL_HEIGHT);
+      feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
     const pits = this.pits.filter(({ band }) => band === 'inside');
     const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
-      piece.band = findBand(piece.floorY, NEAR_SCENERY_TOP);
+      piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
       // Scenery behind a mound stays behind the mound, on the flat ground, instead of on top.
       const areas = layGround(
         pits,
@@ -921,9 +955,21 @@ export class MainScene extends Phaser.Scene {
     );
   }
 
+  /**
+   * Moves the camera between the window of the lane (tilt 0) and the place of the camera in the
+   * top-down view (tilt 1). Returns the top edge of what the camera shows.
+   */
+  private moveCamera(tilt: number): number {
+    const top = Math.round(Phaser.Math.Linear(this.bandTop, this.topDownScroll, tilt));
+    // The bounds are as high as the screen, so the camera cannot be anywhere else.
+    this.cameras.main.setBounds(0, top, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
+    return top;
+  }
+
   /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
   private applyTilt(tilt: number): void {
     const { height } = this.scale;
+    const cameraTop = this.moveCamera(tilt);
 
     // The background leaves through the top of the screen, with the farthest layer first.
     for (const { image, scroll } of this.backgrounds) {
@@ -931,9 +977,11 @@ export class MainScene extends Phaser.Scene {
     }
 
     // The ground slides down.
-    const slide = Math.round(GROUND_SLIDE * tilt);
+    // The floor has to hold the whole lane, which can reach out of the window from above.
+    const laneEnd = this.laneTop + LANE_HEIGHT - this.topDownScroll;
+    const slide = Math.round((Math.max(LEVEL_PIXEL_HEIGHT, laneEnd) - GROUND_ROW * TILE) * tilt);
     for (const layer of [this.ground, this.details]) {
-      layer.y = this.bandTop + slide;
+      layer.y = cameraTop + slide;
       layer.setVisible(tilt < 1);
     }
     // The mounds take over from the raised ground as soon as the camera moves.
@@ -944,7 +992,8 @@ export class MainScene extends Phaser.Scene {
     // The floor grows upwards from the top edge of the ground.
     this.floor.clear();
     if (tilt > 0) {
-      const farEdge = Math.round(GROUND_ROW * TILE * (1 - tilt));
+      const laneStart = Math.min(0, this.laneTop - this.topDownScroll);
+      const farEdge = Math.round(Phaser.Math.Linear(GROUND_ROW * TILE, laneStart, tilt));
       const nearEdge = GROUND_ROW * TILE + slide;
       // The black ground of the side view gets its brown color while the camera moves.
       const [red, green, blue] = mixColors([0, 0, 0], GROUND_COLOR, tilt);
@@ -956,7 +1005,7 @@ export class MainScene extends Phaser.Scene {
       if (band === 'inside') {
         image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, mapY, tilt));
       } else {
-        // Only an edge can be in the window, so it leaves through the nearest side.
+        // Everything from another lane leaves through the nearest side.
         const direction = band === 'above' ? -1 : 1;
         image.y = Math.round(mapY + direction * TERRAIN_SLIDE * (1 - tilt));
       }
@@ -992,10 +1041,16 @@ export class MainScene extends Phaser.Scene {
     this.drawLedges(tilt);
 
     // The grass spreads out with the floor, so only the part in the window may show on the way.
-    const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
+    const isInWindow = (y: number) =>
+      y >= this.topDownScroll && y <= this.topDownScroll + LEVEL_PIXEL_HEIGHT;
+    const showsOnFloor = (y: number) => tilt === 1 || (tilt > 0 && isInWindow(y));
+    for (const [index, line] of this.laneBorders.entries()) {
+      const borderY = (index + 1) * LANE_HEIGHT;
+      line.setVisible(showsOnFloor(borderY)).setAlpha(tilt);
+      line.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, borderY, tilt));
+    }
     for (const { image, footY } of this.tufts) {
-      const isInWindow = footY >= this.bandTop && footY <= windowBottom;
-      image.setVisible(tilt === 1 || (tilt > 0 && isInWindow));
+      image.setVisible(showsOnFloor(footY));
       if (image.visible) {
         // Grass in front of near scenery stays in front while that scenery leaves.
         const isNear = tilt < 1 && footY > this.bandTop + NEAR_SCENERY_TOP;
@@ -1005,18 +1060,26 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
+    const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
     const shade = Math.round(tilt * SCENERY_SHADES);
     for (const { frame, image, shadow, footing, x, floorY, sideX, ground, band } of this.scenery) {
       image.setTexture(`scenery-${shade}`, frame);
       let depth = DEPTH.standing;
       let scale = 1;
+      let alpha = 1;
       if (band === 'inside') {
         const sideY = this.bandTop + ground * TILE;
         image.x = Math.round(Phaser.Math.Linear(sideX, x, tilt));
         image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
+      } else if (band === 'above') {
+        // Scenery from the lanes farther away fades out on its way to the horizon. Scenery above
+        // the window would only pass through the sky, so that scenery is hidden.
+        image.x = x;
+        image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt));
+        alpha = floorY >= this.topDownScroll || tilt === 1 ? tilt : 0;
       } else {
-        // Near scenery leaves through the bottom. Scenery above the window is out of sight.
-        const progress = band === 'below' ? 1 - tilt : 0;
+        // Near scenery leaves through the bottom.
+        const progress = 1 - tilt;
         scale = 1 + NEAR_SCENERY_GROWTH * progress;
         // Grow evenly to the left and the right.
         const growth = image.width * (scale - 1);
@@ -1027,31 +1090,31 @@ export class MainScene extends Phaser.Scene {
           Math.round(x - growth / 2),
           Math.round(floorY + slide * progress),
         );
-        if (band === 'below' && tilt < 1) {
+        if (tilt < 1) {
           depth = DEPTH.nearScenery;
         }
       }
-      image.setScale(scale);
+      image.setScale(scale).setAlpha(alpha);
       image.setVisible(band === 'inside' || tilt > 0);
       image.setDepth(depth + floorY / 1000);
       shadow
         .setPosition(image.x + (image.width * scale) / 2, image.y)
         .setScale(scale, scale * tilt)
-        .setAlpha(tilt)
+        .setAlpha(Math.min(alpha, tilt))
         .setVisible(tilt > 0);
       // The dirt rises from the ground line, right in front of the piece. Only the round stones of
       // the bonfire stay in front of the dirt.
       footing
         .setPosition(image.x + (image.width * scale) / 2, image.y)
         .setScale(scale, scale * tilt)
-        .setAlpha(tilt)
+        .setAlpha(Math.min(alpha, tilt))
         .setDepth(image.depth + (frame === 'bonfire' ? -0.0003 : 0.0002))
         .setVisible(tilt > 0);
       if (frame === 'bonfire') {
         this.fire.follow(image, tilt);
       }
     }
-    this.hint.y = this.bandTop + TILE;
+    this.hint.y = cameraTop + TILE;
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
   }
@@ -1213,8 +1276,9 @@ export class MainScene extends Phaser.Scene {
   }
 
   /**
-   * Finds where the player should stand on the top-down map: behind the scenery that covers the
-   * player in the side view, or otherwise in front of the scenery that the player covers.
+   * Finds where the player should stand on the top-down map: as far north or south as before the
+   * side view, but behind the scenery that covers the player in the side view, or otherwise in front
+   * of the scenery that the player covers.
    */
   private findTopDownPosition(x: number): { x: number; y: number } {
     const pieces = this.sceneryAt(x);
@@ -1225,11 +1289,16 @@ export class MainScene extends Phaser.Scene {
     let feetY: number;
     let step: number;
     if (covering.length > 0) {
-      feetY = Math.min(...covering.map(({ floorY, baseDepth }) => floorY - baseDepth - 2));
+      feetY = Math.min(
+        this.mapFeetY,
+        ...covering.map(({ floorY, baseDepth }) => floorY - baseDepth - 2),
+      );
+      // Stay in the lane, so that the side view is still the same afterwards.
+      feetY = Math.max(feetY, this.laneTop);
       step = -4;
     } else {
       feetY = Math.max(
-        this.bandTop + TOP_DOWN_FEET_Y,
+        this.mapFeetY,
         ...pieces.map(({ floorY }) => floorY + PLAYER_FEET.height + 2),
       );
       step = 4;
@@ -1238,12 +1307,22 @@ export class MainScene extends Phaser.Scene {
     return this.findFreeFloor(x, feetY, step);
   }
 
-  /** Moves up or down the map, first in steps of `step`, until the player has room to stand. */
+  /**
+   * Moves up or down the map, first in steps of `step`, until the player has room to stand. The
+   * player only leaves the lane if the lane has no room.
+   */
   private findFreeFloor(x: number, feetY: number, step: number): { x: number; y: number } {
-    for (const direction of [step, -step]) {
-      for (let y = feetY; y >= PLAYER_BODY.height && y <= MAP_SIZE; y += direction) {
-        if (this.isFloorFree(x, y)) {
-          return { x, y: y - FEET_OFFSET };
+    const lane = laneAt(feetY);
+    for (const isInRange of [(y: number) => laneAt(y) === lane, () => true]) {
+      for (const direction of [step, -step]) {
+        for (
+          let y = feetY;
+          y >= PLAYER_BODY.height && y <= MAP_SIZE && isInRange(y);
+          y += direction
+        ) {
+          if (this.isFloorFree(x, y)) {
+            return { x, y: y - FEET_OFFSET };
+          }
         }
       }
     }
@@ -1377,7 +1456,7 @@ export class MainScene extends Phaser.Scene {
         this.createPitTexture(`pit-${width}`, width * TILE, bumps);
       }
     }
-    const terrain = scatterTerrain(MAP_SIZE, LEVEL_PIXEL_HEIGHT, TILE);
+    const terrain = scatterTerrain(MAP_SIZE, LANE_HEIGHT, TILE);
     this.pits = terrain.pits.map((placement) => {
       const { x, width, mapY } = placement;
       const image = this.add.image((x + width / 2) * TILE, mapY, `pit-${width}`);
@@ -1388,7 +1467,7 @@ export class MainScene extends Phaser.Scene {
     );
     this.floaters = scatterPlatforms(
       MAP_SIZE,
-      LEVEL_PIXEL_HEIGHT,
+      LANE_HEIGHT,
       TILE,
       this.pits,
       this.mounds,
@@ -1439,62 +1518,70 @@ export class MainScene extends Phaser.Scene {
 
     this.tufts = scatterGrass(MAP_SIZE, TILE, [...this.pits, ...this.mounds]).map(
       ({ x, footY, isBright }) => {
-        const frame = Phaser.Math.Between(0, GRASS_TILES.length - 1);
+        const frame = randomInteger(0, GRASS_TILES.length - 1);
         const image = this.add.image(x - GRASS_SPECK_ROOM, footY, isBright ? 'bright-grass' : 'dark-grass', frame);
         return { image: image.setOrigin(0, TILE / (TILE + GRASS_SPECK_ROOM)), footY };
       },
     );
   }
 
+  /** Creates the things that only debug mode shows: bright lines between the lanes. */
+  private createDebugLayer(): void {
+    this.laneBorders = Array.from({ length: LANE_COUNT - 1 }, (_, index) =>
+      this.add.rectangle(0, (index + 1) * LANE_HEIGHT, MAP_SIZE, 2, DEBUG_COLOR).setOrigin(0, 0.5),
+    );
+    this.debugLayer = this.add.layer(this.laneBorders).setDepth(DEPTH.debug).setVisible(false);
+  }
+
   private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
     const { x, width, top, mapY } = placement;
     // Every mound gets at least one gap, away from the ends where the edge is hard to see.
-    const firstGap = Phaser.Math.Between(1, width - 2);
+    const firstGap = randomInteger(1, width - 2);
     const frontGaps: boolean[] = Array.from({ length: width }, (_, column) => column === firstGap);
     // Two gaps are never side by side, so the grass is only missing one clump at a time.
     for (let column = 0; column < width; column++) {
-      if (!frontGaps[column - 1] && !frontGaps[column + 1] && Math.random() < MOUND_GRASS_GAPS) {
+      if (!frontGaps[column - 1] && !frontGaps[column + 1] && random() < MOUND_GRASS_GAPS) {
         frontGaps[column] = true;
       }
     }
     // Every speck has its own stretch of the wall, so the specks are spread out but not in a row.
     const speckCount = Math.round((width * TILE) / WALL_SPECK_SPACING);
     const wallSpecks = Array.from({ length: speckCount }, (_, index) => ({
-      x: Math.floor(((index + Phaser.Math.FloatBetween(0.1, 0.9)) / speckCount) * width * TILE),
-      position: Phaser.Math.FloatBetween(0.12, 0.6),
-      height: Phaser.Math.Between(2, 3),
+      x: Math.floor(((index + randomFloat(0.1, 0.9)) / speckCount) * width * TILE),
+      position: randomFloat(0.12, 0.6),
+      height: randomInteger(2, 3),
     }));
     // Most of the clumps are close to the wall, and the ones farther away are smaller.
     const footDirt = Array.from({ length: width * FOOT_DIRT_PER_TILE }, () => {
-      const distance = Math.random() ** 1.5;
+      const distance = random() ** 1.5;
       return {
-        x: Phaser.Math.Between(0, width * TILE - 1),
+        x: randomInteger(0, width * TILE - 1),
         offset: Math.round(distance * 12),
-        radius: Phaser.Math.FloatBetween(1, 4 - 2.5 * distance),
+        radius: randomFloat(1, 4 - 2.5 * distance),
       };
     });
     const footGrass = Array.from({ length: Math.round(width * FOOT_GRASS_PER_TILE) }, () => ({
-      x: Phaser.Math.Between(0, (width - 1) * TILE),
-      offset: Phaser.Math.Between(3, 11),
+      x: randomInteger(0, (width - 1) * TILE),
+      offset: randomInteger(3, 11),
     }));
     const wall = (GROUND_ROW - top) * TILE;
     // One side gets clearly more dirt than the other, and every heap leans its own way.
-    const sideSizes = Phaser.Math.RND.shuffle([
-      Phaser.Math.FloatBetween(1.05, 1.35),
-      Phaser.Math.FloatBetween(0.55, 0.8),
-    ]);
+    const sideSizes = [randomFloat(1.05, 1.35), randomFloat(0.55, 0.8)];
+    if (random() < 0.5) {
+      sideSizes.reverse();
+    }
     // Even next to a low wall, a heap is high enough to be visible.
     const wallHeight = Math.max(wall * HEIGHT_FROM_ABOVE, 14);
     const heaps = sideSizes.flatMap((size, side) =>
       MOUND_HEAPS.map((heap) => {
-        const distance = Math.round(heap.x * size) + Phaser.Math.Between(-4, 4);
-        const height = heap.height * size * Phaser.Math.FloatBetween(0.7, 1.2);
+        const distance = Math.round(heap.x * size) + randomInteger(-4, 4);
+        const height = heap.height * size * randomFloat(0.7, 1.2);
         return {
           x: side === 0 ? distance : width * TILE - 1 - distance,
-          offset: heap.offset + Phaser.Math.Between(-2, 4),
-          radius: Math.round(heap.radius * size * Phaser.Math.FloatBetween(0.8, 1.2)),
+          offset: heap.offset + randomInteger(-2, 4),
+          radius: Math.round(heap.radius * size * randomFloat(0.8, 1.2)),
           height: wallHeight * Math.min(height, 0.9),
-          peak: Phaser.Math.RND.sign() * Phaser.Math.FloatBetween(0.25, 0.6),
+          peak: randomSign() * randomFloat(0.25, 0.6),
         };
       }),
     );
@@ -1553,8 +1640,8 @@ export class MainScene extends Phaser.Scene {
       // One patch for every two tiles, each somewhere in its own part of the platform.
       const share = 2 * TILE;
       shape.grass = Array.from({ length: shape.width / share }, (_, index) => ({
-        x: index * share + Phaser.Math.Between(3, share - GRASS_PATCH_WIDTH - 3),
-        position: Phaser.Math.FloatBetween(0, 0.6),
+        x: index * share + randomInteger(3, share - GRASS_PATCH_WIDTH - 3),
+        position: randomFloat(0, 0.6),
       }));
     } else {
       const rows = 2 * shape.length;
@@ -1595,7 +1682,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Adds the dirt around the foot of a piece of scenery, in one of a few different drawings. */
   private createFooting(name: SceneryName): Phaser.GameObjects.Image {
-    const key = `footing-${name}-${Phaser.Math.Between(1, FOOTING_VARIANTS)}`;
+    const key = `footing-${name}-${randomInteger(1, FOOTING_VARIANTS)}`;
     const { side, top, bottom } = FOOTING_ROOM;
     if (!this.textures.exists(key)) {
       const { width } = SCENERY_FRAMES[name];

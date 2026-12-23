@@ -2,6 +2,11 @@
 
 export const LEVEL_WIDTH = 120;
 export const LEVEL_HEIGHT = 14;
+/**
+ * The top-down map is divided into this many lanes of the same height, from north to south. The side
+ * view shows everything in one lane, so players in the same lane see the same side view.
+ */
+export const LANE_COUNT = 8;
 
 export const PLAYER_START = { x: 3, y: 9 };
 
@@ -177,7 +182,7 @@ export const SCENERY_OVERHANGS: Partial<
  * to the start, in the part of the map that the side view shows first.
  */
 export const FIXED_SCENERY: { frame: SceneryName; x: number; floorY: number }[] = [
-  { frame: 'bonfire', x: 84, floorY: 953 },
+  { frame: 'bonfire', x: 84, floorY: 1073 },
 ];
 
 /** How many of the other pieces to scatter over the top-down map. */

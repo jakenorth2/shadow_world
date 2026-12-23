@@ -1,3 +1,4 @@
+import { random, randomInteger } from '../levels/random';
 import { crumble } from './shadows';
 
 /** Brightness of the dirt for each mark in a dirt texture: plain dirt, soft shade, and dark. */
@@ -9,8 +10,6 @@ const DARK = 2;
 const AREA_PER_CRACK = 300;
 const AREA_PER_STONE = 230;
 const AREA_PER_SPECK = 80;
-
-const between = (low: number, high: number) => low + Math.floor(Math.random() * (high - low + 1));
 
 /**
  * Creates marks that make a flat area of dirt look rough: soft patches of shade, cracks, specks and
@@ -25,12 +24,12 @@ export function createDirtTexture(width: number, height: number): Uint8Array {
   };
   const scatter = (areaPerItem: number, draw: (x: number, y: number) => void) => {
     for (let count = Math.round((width * height) / areaPerItem); count > 0; count--) {
-      draw(between(0, width - 1), between(0, height - 1));
+      draw(randomInteger(0, width - 1), randomInteger(0, height - 1));
     }
   };
 
   // Patches of shade that fall apart into crumbs at the edge.
-  const [first, second, third] = [1, 2, 3].map(() => Math.random() * 2 * Math.PI);
+  const [first, second, third] = [1, 2, 3].map(() => random() * 2 * Math.PI);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const depth =
@@ -45,23 +44,23 @@ export function createDirtTexture(width: number, height: number): Uint8Array {
   // Cracks run down the slope, wander to the side, and sometimes split.
   const drawCrack = (startX: number, startY: number, length: number, canSplit: boolean) => {
     let x = startX;
-    const lean = Math.random() < 0.5 ? -1 : 1;
+    const lean = random() < 0.5 ? -1 : 1;
     for (let step = 0; step < length; step++) {
       set(x, startY + step, DARK);
-      if (Math.random() < 0.45) {
-        x += Math.random() < 0.8 ? lean : -lean;
+      if (random() < 0.45) {
+        x += random() < 0.8 ? lean : -lean;
         set(x, startY + step, DARK);
       }
-      if (canSplit && step > 2 && Math.random() < 0.12) {
-        drawCrack(x - lean, startY + step + 1, between(2, 4), false);
+      if (canSplit && step > 2 && random() < 0.12) {
+        drawCrack(x - lean, startY + step + 1, randomInteger(2, 4), false);
       }
     }
   };
-  scatter(AREA_PER_CRACK, (x, y) => drawCrack(x, y, between(4, 9), true));
+  scatter(AREA_PER_CRACK, (x, y) => drawCrack(x, y, randomInteger(4, 9), true));
 
   // Stones are only visible by the shadow below them and on the side away from the light.
   scatter(AREA_PER_STONE, (x, y) => {
-    const size = between(2, 4);
+    const size = randomInteger(2, 4);
     for (let column = 0; column < size; column++) {
       set(x + column, y, DARK);
     }
@@ -70,6 +69,6 @@ export function createDirtTexture(width: number, height: number): Uint8Array {
       set(x + size, y - 2, SHADE);
     }
   });
-  scatter(AREA_PER_SPECK, (x, y) => set(x, y, Math.random() < 0.5 ? DARK : SHADE));
+  scatter(AREA_PER_SPECK, (x, y) => set(x, y, random() < 0.5 ? DARK : SHADE));
   return marks;
 }

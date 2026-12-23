@@ -14,6 +14,7 @@ import {
   type PlatformType,
   type SceneryName,
 } from './level1';
+import { random, randomInteger } from './random';
 
 /** Space to keep between two pieces, in pixels. */
 const GAP = 10;
@@ -68,8 +69,8 @@ export interface SceneryPlacement {
   floorY: number;
 }
 
-/** Scatters pits and mounds over a square map. `bandHeight` is the height of the side view. */
-export function scatterTerrain(mapSize: number, bandHeight: number, tileSize: number) {
+/** Scatters pits and mounds over a square map. `laneHeight` is the height of a lane. */
+export function scatterTerrain(mapSize: number, laneHeight: number, tileSize: number) {
   const pits: TerrainPlacement[] = [];
   const mounds: TerrainPlacement[] = [];
   const kinds = [
@@ -88,7 +89,7 @@ export function scatterTerrain(mapSize: number, bandHeight: number, tileSize: nu
         );
         const hasRoom = [...pits, ...mounds].every(
           (other) =>
-            Math.abs(other.mapY - mapY) > bandHeight ||
+            Math.abs(other.mapY - mapY) > laneHeight ||
             x >= other.x + other.width + FLAT_BETWEEN ||
             other.x >= x + width + FLAT_BETWEEN,
         );
@@ -105,7 +106,7 @@ export function scatterTerrain(mapSize: number, bandHeight: number, tileSize: nu
 /** Scatters the floating platforms over a square map, and adds the ones in the middle of wide pits. */
 export function scatterPlatforms(
   mapSize: number,
-  bandHeight: number,
+  laneHeight: number,
   tileSize: number,
   pits: TerrainPlacement[],
   mounds: TerrainPlacement[],
@@ -124,7 +125,7 @@ export function scatterPlatforms(
         const mapY = randomInteger(halfDepth + rows * tileSize + GAP, mapSize - halfDepth - GAP);
         const hasRoom = [...pits, ...mounds, ...placements].every(
           (other) =>
-            Math.abs(other.mapY - mapY) > bandHeight ||
+            Math.abs(other.mapY - mapY) > laneHeight ||
             x >= other.x + other.width + PLATFORM_GAP ||
             other.x >= x + groupWidth + PLATFORM_GAP,
         );
@@ -231,7 +232,7 @@ export function scatterGrass(
 
   for (let cellY = 0; cellY + GRASS_CELL.height <= mapSize; cellY += GRASS_CELL.height) {
     for (let cellX = 0; cellX + GRASS_CELL.width <= mapSize; cellX += GRASS_CELL.width) {
-      if (Math.random() > GRASS_CHANCE) {
+      if (random() > GRASS_CHANCE) {
         continue;
       }
       const count = randomInteger(1, GRASS_PATCH_TUFTS);
@@ -253,8 +254,8 @@ export function scatterGrass(
       const radius = randomInteger(size.minRadius, size.maxRadius);
       const tuftCount = randomInteger(size.minTufts, size.maxTufts);
       for (let index = 0; index < tuftCount; index++) {
-        const angle = Math.random() * 2 * Math.PI;
-        const distance = Math.random() * radius;
+        const angle = random() * 2 * Math.PI;
+        const distance = random() * radius;
         const left = Math.round(x + Math.cos(angle) * distance);
         const footY = Math.round(y + Math.sin(angle) * distance * OVAL_FLATNESS);
         const isOnMap =
@@ -310,8 +311,4 @@ export function findSideSpot(
   }
   // If no stretch is wide enough, let the piece reach over a pit.
   return best.sideX === Infinity ? { sideX: x, ground: GROUND_ROW } : best;
-}
-
-function randomInteger(min: number, max: number): number {
-  return min + Math.floor(Math.random() * (max - min + 1));
 }

@@ -1,3 +1,4 @@
+import { random } from '../levels/random';
 import { BoardMark } from './createBoards';
 import { DIRT_BRIGHTNESS } from './dirtTexture';
 import { BRIGHT_COLOR, BRIGHT_GRASS_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
@@ -101,7 +102,7 @@ export function heapSlope(across: number, peak: number): number {
  * Along the front the spots come in patches, with only a few around the middle.
  */
 export function createFootShade(moundWidth: number): number[] {
-  const [first, second] = [1, 2].map(() => Math.random() * 2 * Math.PI);
+  const [first, second] = [1, 2].map(() => random() * 2 * Math.PI);
   return Array.from({ length: moundWidth + 2 * SIDE_ROOM }, (_, column) => {
     const across = Math.min(1, Math.abs((column - SIDE_ROOM) / (moundWidth / 2) - 1));
     const patch = (2 + Math.sin(column / 7 + first) + Math.sin(column / 17 + second)) / 4;
