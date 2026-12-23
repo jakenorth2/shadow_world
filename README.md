@@ -16,6 +16,7 @@ Open the address that Vite prints.
 ## Commands
 
 - `npm run dev`: start the development server
+- `npm run dev:lan`: the same, but other devices on the network can also open the game
 - `npm run typecheck`: check the TypeScript types
 - `npm run build`: check types and build the game into `dist/`
 - `npm run preview`: serve the built game locally
