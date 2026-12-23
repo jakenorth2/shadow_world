@@ -191,6 +191,13 @@ const DEPTH = {
 };
 
 type Direction = 'up' | 'down' | 'left' | 'right';
+/** Which way each direction points on the screen. */
+const DIRECTIONS: Record<Direction, { x: number; y: number }> = {
+  up: { x: 0, y: -1 },
+  down: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
 type View = 'side' | 'changing' | 'topDown' | 'falling';
 
 /** Where something on the map is, compared to the band of the map that the side view shows. */
@@ -290,12 +297,14 @@ export class MainScene extends Phaser.Scene {
   private view: View = 'side';
   private lastOnGround = -Infinity;
   private lastJumpPress = -Infinity;
-  /** Direction of the current dash: -1 for left, 1 for right, or 0 without a dash. */
-  private dash = 0;
+  /** Direction of the current dash, if any. */
+  private dash?: Direction;
   private dashEnd = -Infinity;
+  /** Where the feet were at the start of the last dash step in the top-down view. */
+  private dashFrom?: { x: number; y: number; direction: Direction };
   /** Whether the player can still dash once in the air. */
   private canAirDash = true;
-  private lastTap = { direction: 0, time: -Infinity };
+  private lastTap: { direction?: Direction; time: number } = { time: -Infinity };
   /** Whether the player can still jump once more in the air. */
   private canDoubleJump = true;
 
@@ -385,17 +394,17 @@ export class MainScene extends Phaser.Scene {
     return this.cursors.shift.isDown ? SPRINT_SPEED : WALK_SPEED;
   }
 
-  /** Starts a dash after a double tap to the left or right, and stops the dash when time is up. */
-  private updateDash(time: number, onGround: boolean): void {
+  /** Starts a dash after a double tap in one of the directions, and stops the dash when time is up. */
+  private updateDash(time: number, onGround: boolean, directions: readonly Direction[]): void {
     if (onGround) {
       this.canAirDash = true;
     }
-    if (this.dash !== 0 && time >= this.dashEnd) {
-      this.dash = 0;
+    if (this.dash && time >= this.dashEnd) {
+      this.dash = undefined;
     }
-    for (const [name, direction] of [['left', -1], ['right', 1]] as const) {
+    for (const direction of directions) {
       // Check both keys, because JustDown also clears the key press.
-      const taps = [this.cursors[name], this.wasd[name]].filter((key) =>
+      const taps = [this.cursors[direction], this.wasd[direction]].filter((key) =>
         Phaser.Input.Keyboard.JustDown(key),
       );
       if (taps.length === 0) {
@@ -403,12 +412,12 @@ export class MainScene extends Phaser.Scene {
       }
       const isDoubleTap =
         this.lastTap.direction === direction && time - this.lastTap.time <= DOUBLE_TAP_TIME;
-      const isReady = this.dash === 0 && time >= this.dashEnd + DASH_COOLDOWN;
+      const isReady = !this.dash && time >= this.dashEnd + DASH_COOLDOWN;
       if (isDoubleTap && isReady && (onGround || this.canAirDash)) {
         this.dash = direction;
         this.dashEnd = time + DASH_TIME;
         this.canAirDash = onGround;
-        this.lastTap = { direction: 0, time: -Infinity };
+        this.lastTap = { time: -Infinity };
       } else {
         this.lastTap = { direction, time };
       }
@@ -416,7 +425,39 @@ export class MainScene extends Phaser.Scene {
   }
 
   private stopDash(): void {
-    this.dash = 0;
+    this.dash = undefined;
+  }
+
+  /**
+   * Moves the player back to the first solid scenery on the path of the last dash step. A dash can
+   * be so fast that the physics engine misses a thin base, such as the base of a fence.
+   */
+  private stopDashAtScenery(): void {
+    const { body } = this.player;
+    const from = this.dashFrom;
+    if (!from) {
+      return;
+    }
+    const direction = DIRECTIONS[from.direction];
+    const axis = direction.x !== 0 ? 'x' : 'y';
+    const across = axis === 'x' ? 'y' : 'x';
+    const size = { x: body.width, y: body.height };
+    let moved = Math.abs(body.position[axis] - from[axis]);
+    for (const base of this.bases) {
+      const baseSize = { x: base.width, y: base.height };
+      const isInPath =
+        from[across] < base[across] + baseSize[across] && from[across] + size[across] > base[across];
+      const gap =
+        direction[axis] > 0
+          ? base[axis] - from[axis] - size[axis]
+          : from[axis] - base[axis] - baseSize[axis];
+      // A gap just below zero is a rounding difference while the player touches the base.
+      if (isInPath && gap > -0.1 && gap < moved && !this.canCross(base)) {
+        moved = Math.max(gap, 0);
+        body.position[axis] = from[axis] + direction[axis] * moved;
+        body.updateCenter();
+      }
+    }
   }
 
   private updateSideView(time: number): void {
@@ -424,11 +465,11 @@ export class MainScene extends Phaser.Scene {
     const onGround = body.blocked.down;
 
     const direction = this.horizontalInput();
-    this.updateDash(time, onGround);
+    this.updateDash(time, onGround, ['left', 'right']);
     this.player.setVelocityX(direction * this.moveSpeed);
-    if (this.dash !== 0) {
+    if (this.dash) {
       // A dash goes straight ahead, also in the air.
-      this.player.setVelocity(this.dash * DASH_SPEED, 0);
+      this.player.setVelocity(DIRECTIONS[this.dash].x * DASH_SPEED, 0);
     }
 
     if (onGround) {
@@ -454,7 +495,7 @@ export class MainScene extends Phaser.Scene {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
     }
 
-    if (!onGround || body.velocity.y < 0 || this.dash !== 0) {
+    if (!onGround || body.velocity.y < 0 || this.dash) {
       this.player.play('jump', true);
     } else {
       this.player.play(direction !== 0 ? 'walk' : 'idle', true);
@@ -474,19 +515,23 @@ export class MainScene extends Phaser.Scene {
   }
 
   private updateTopDownView(time: number, seconds: number): void {
+    this.stopDashAtScenery();
     const x = this.horizontalInput();
     const y = Number(this.isHeld('down')) - Number(this.isHeld('up'));
     const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(this.moveSpeed);
-    this.updateDash(time, this.height <= this.elevationOf(this.ledgeBelowPlayer()));
-    if (this.dash !== 0) {
-      velocity.set(this.dash * DASH_SPEED, 0);
+    const onGround = this.height <= this.elevationOf(this.ledgeBelowPlayer());
+    this.updateDash(time, onGround, ['left', 'right', 'up', 'down']);
+    if (this.dash) {
+      velocity.copy(DIRECTIONS[this.dash]).scale(DASH_SPEED);
     }
+    const { position } = this.player.body;
+    this.dashFrom = this.dash && { x: position.x, y: position.y, direction: this.dash };
     this.player.setVelocity(velocity.x, velocity.y);
 
     this.keepOffMounds();
     this.updateCrossing();
     const inAir = this.updateTopDownJump(time, seconds);
-    if (inAir || this.dash !== 0) {
+    if (inAir || this.dash) {
       this.player.play('jump', true);
     } else {
       this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
@@ -496,7 +541,7 @@ export class MainScene extends Phaser.Scene {
 
     const { center } = this.player.body;
     const pit = this.pits.find((candidate) => this.isInsidePit(candidate, center.x, center.y));
-    if (pit && this.height === 0 && this.dash === 0) {
+    if (pit && this.height === 0 && !this.dash) {
       this.fallIntoPit(pit);
     }
   }
@@ -567,7 +612,7 @@ export class MainScene extends Phaser.Scene {
 
     // A dash in the air keeps the height.
     this.climbSpeed =
-      this.dash !== 0 ? 0 : Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
+      this.dash ? 0 : Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
     this.height += this.climbSpeed * seconds;
     const inAir = this.height > support;
     if (!inAir) {
@@ -758,7 +803,8 @@ export class MainScene extends Phaser.Scene {
     this.lastJumpPress = -Infinity;
     // Forget a jump key that was pressed while the camera was moving.
     this.jumpKeys.forEach((key) => key.reset());
-    this.lastTap = { direction: 0, time: -Infinity };
+    this.lastTap = { time: -Infinity };
+    this.dashFrom = undefined;
 
     this.groundCollider.active = isSide;
     this.sceneryCollider.active = !isSide;
@@ -1628,7 +1674,7 @@ export class MainScene extends Phaser.Scene {
     }));
     this.bases = this.scenery.flatMap(({ zones }) => zones);
 
-    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nLeft or right twice: dash\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
+    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nLeft or right twice: dash, from above also up or down\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
       fontFamily: 'monospace',
       fontSize: '10px',
       color: '#3b1c12',
