@@ -1,24 +1,22 @@
+import { BRIGHT_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
+import { SHADOW_ALPHA, crumble } from './shadows';
+
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
 const MARGIN = 4;
 /** Room on both sides of the mound for the heaps of dirt, in pixels. */
 const SIDE_ROOM = 50;
 /** Room below the wall for the loose dirt and grass at its foot, in pixels. */
-const FOOT_ROOM = 14;
+const FOOT_ROOM = 20;
+/** How far the shadow of the wall, the dirt and the heaps reaches over the ground, in pixels. */
+const FOOT_SHADOW = 7;
 /** Height of the part at the bottom of the wall that breaks up into the ground, in pixels. */
 const WALL_TAPER = 9;
 /** Brightness of the loose dirt around the foot of the wall, compared to the wall. */
-const LOOSE_DIRT_BRIGHTNESS = 0.75;
+const LOOSE_DIRT_BRIGHTNESS = 0.87;
 /** Room above the mound for the grass, in pixels. */
 const GRASS_ROOM = 16;
 /** Heights look shorter from above: their size there, compared to the side view. */
 export const HEIGHT_FROM_ABOVE = 0.6;
-
-type Color = readonly [number, number, number];
-/** Color of the outline, and of the rare bright grass on the top-down ground. */
-export const OUTLINE_COLOR: Color = [0xb4, 0x5f, 0x30];
-/** Color of the grass, of the dirt on the sides of the mounds, and of the bottom of the pits. */
-export const WALL_COLOR: Color = [0x3a, 0x1e, 0x14];
-const BLACK: Color = [0, 0, 0];
 
 enum Part {
   Empty,
@@ -26,11 +24,13 @@ enum Part {
   Wall,
   Grass,
   Tuft,
-  /** The black ground between the crumbs at the bottom of the wall. */
+  /** The ground between the crumbs at the bottom of the wall. */
   Gap,
   LooseDirt,
   /** Grass at the foot of the wall, which gets no outline. */
   FootGrass,
+  /** Shadow on the ground around the foot of the wall. */
+  Shadow,
 }
 
 export interface MoundShape {
@@ -56,10 +56,15 @@ export interface MoundShape {
   heaps: { x: number; offset: number; radius: number; height: number; peak: number }[];
 }
 
-/** A fixed random number from 0 to 1 for every crumb of 2x2 pixels, the same in every drawing. */
-function crumble(x: number, y: number): number {
-  const value = Math.sin(Math.floor(x / 2) * 127.1 + Math.floor(y / 2) * 311.7) * 43758.5453;
-  return value - Math.floor(value);
+/**
+ * Height of a heap of dirt from 0 to 1. `across` goes from -1 at the left end to 1 at the right end,
+ * and `peak` is where the highest point is. The slope is steep halfway up, and runs out flat at the
+ * top and at the ground.
+ */
+export function heapSlope(across: number, peak: number): number {
+  const fromPeak = across - peak;
+  const slopeWidth = fromPeak < 0 ? 1 + peak : 1 - peak;
+  return (1 + Math.cos((fromPeak / slopeWidth) * Math.PI)) / 2;
 }
 
 /** Size of the picture that `drawMound` needs, and the row of the middle of the mound's base. */
@@ -176,10 +181,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
         continue;
       }
       const across = dx / (radius + 1);
-      // The slope is steep halfway up, and runs out flat at the top and at the ground.
-      const fromPeak = across - heap.peak;
-      const slopeWidth = fromPeak < 0 ? 1 + heap.peak : 1 - heap.peak;
-      const slope = (1 + Math.cos((fromPeak / slopeWidth) * Math.PI)) / 2;
+      const slope = heapSlope(across, heap.peak);
       const unevenness = Math.round(crumble(x, heap.x) * 1.4);
       const top = Math.round(heap.foot - heap.height * tilt * slope) + unevenness;
       const foot = Math.round(heap.foot + radius * 0.3 * Math.sqrt(1 - across * across));
@@ -190,6 +192,22 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
         } else if (parts[y * width + x + SIDE_ROOM] !== Part.Empty) {
           set(x, y, Part.Gap);
         }
+      }
+    }
+  }
+
+  // Shadow below everything that touches the ground, with more and more gaps farther away.
+  for (let column = 0; column < width; column++) {
+    let distance = Infinity;
+    for (let y = topY; y < height; y++) {
+      const index = y * width + column;
+      if (parts[index] === Part.Empty) {
+        distance++;
+        if (crumble(column, y) > distance / FOOT_SHADOW) {
+          parts[index] = Part.Shadow;
+        }
+      } else {
+        distance = 0;
       }
     }
   }
@@ -265,20 +283,30 @@ function paintParts(
 ): void {
   const image = context.createImageData(width, height);
   const paint = (index: number, color: Color, brightness: number, alpha: number) => {
-    image.data.set([...color.map((value) => value * brightness), alpha * 255], index * 4);
+    const start = index * 4;
+    image.data[start] = color[0] * brightness;
+    image.data[start + 1] = color[1] * brightness;
+    image.data[start + 2] = color[2] * brightness;
+    image.data[start + 3] = alpha * 255;
   };
   const isTop = (part: Part | undefined) =>
     part === Part.Top || part === Part.Grass || part === Part.Tuft;
   for (let index = 0; index < parts.length; index++) {
     const part: Part = parts[index];
-    if (part === Part.Wall || part === Part.FootGrass) {
-      paint(index, WALL_COLOR, tilt, 1);
-    } else if (part === Part.Tuft) {
-      paint(index, WALL_COLOR, tilt, 1);
+    if (part === Part.Wall || part === Part.FootGrass || part === Part.Tuft) {
+      paint(index, DIRT_COLOR, tilt, 1);
     } else if (part === Part.LooseDirt) {
-      paint(index, WALL_COLOR, tilt * LOOSE_DIRT_BRIGHTNESS, 1);
+      paint(index, DIRT_COLOR, tilt * LOOSE_DIRT_BRIGHTNESS, 1);
+    } else if (part === Part.Shadow) {
+      paint(index, GROUND_COLOR, 0, tilt * SHADOW_ALPHA);
     } else if (part !== Part.Empty) {
-      paint(index, BLACK, 1, 1);
+      // Specks of shadow between the crumbs of the wall, and at the foot of the grass on the top.
+      const isUnderTuft =
+        part === Part.Top &&
+        (parts[index - width] === Part.Tuft || parts[index - 2 * width] === Part.Tuft);
+      const isSpeck =
+        part === Part.Gap || (isUnderTuft && crumble(index % width, index / width) < 0.6);
+      paint(index, GROUND_COLOR, isSpeck ? tilt * (1 - SHADOW_ALPHA) : tilt, 1);
     } else {
       const x = index % width;
       // Only the top has an outline. The brown wall stands out from the ground without one.
@@ -288,7 +316,7 @@ function paintParts(
         isTop(parts[index - width]) ||
         isTop(parts[index + width]);
       if (touchesTop) {
-        paint(index, OUTLINE_COLOR, 1, tilt);
+        paint(index, BRIGHT_COLOR, 1, tilt);
       }
     }
   }

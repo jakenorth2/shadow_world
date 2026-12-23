@@ -8,6 +8,7 @@ import {
   PLAYER_START,
   SCENERY_BASES,
   SCENERY_FRAMES,
+  type SceneryName,
   type GroundArea,
 } from '../levels/level1';
 import {
@@ -24,8 +25,6 @@ import {
 } from '../levels/scatter';
 import {
   HEIGHT_FROM_ABOVE,
-  OUTLINE_COLOR as BRIGHT_GRASS_COLOR,
-  WALL_COLOR,
   drawMound,
   drawPlatform,
   measureMound,
@@ -33,11 +32,29 @@ import {
   type MoundShape,
   type PlatformShape,
 } from './drawMound';
+import {
+  BRIGHT_COLOR,
+  DIRT_COLOR,
+  GROUND_COLOR,
+  PIT_COLOR,
+  SCENERY_COLORS,
+  mixColors,
+  toCss,
+} from './palette';
+import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
+import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
 const TILE = 16;
 const WALK_SPEED = 110;
 /** Speed while the Shift key is held down. */
 const SPRINT_SPEED = 180;
+const DASH_SPEED = 380;
+/** Length of a dash (milliseconds). */
+const DASH_TIME = 170;
+/** Rest between the end of a dash and the next one (milliseconds). */
+const DASH_COOLDOWN = 250;
+/** Two taps in the same direction within this time start a dash (milliseconds). */
+const DOUBLE_TAP_TIME = 250;
 const JUMP_SPEED = 330;
 /** Used by the physics in the side view and by the jump in the top-down view. */
 export const GRAVITY = 900;
@@ -54,6 +71,13 @@ const JUMP_GROWTH = 0.25;
 const JUMP_HEIGHT = JUMP_SPEED ** 2 / (2 * GRAVITY);
 /** The second jump in the air is as strong as the first. */
 const DOUBLE_JUMP_HEIGHT = 2 * JUMP_HEIGHT;
+/**
+ * Scenery up to this height can be jumped over in the top-down view. Taller pieces would need the
+ * very top of a jump, which leaves no time to get across.
+ */
+const LOW_SCENERY_HEIGHT = 0.75 * JUMP_HEIGHT;
+/** Speed at which the player slides off low scenery after coming down on top of the scenery. */
+const SLIDE_OFF_SPEED = 120;
 
 const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
@@ -86,10 +110,19 @@ const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
 /** The top-down map is a square that is as wide as the side-view level. */
 const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 
-const FLOOR_COLOR = 0x000000;
+/** Size of the player's shadow on the ground, in pixels. */
+const PLAYER_SHADOW = { width: 17, height: 8 };
+/** Room around the grass in a grass picture for the specks of shadow, in pixels. */
+const GRASS_SPECK_ROOM = 4;
+/** Number of color steps of the scenery between the side view and the top-down view. */
+const SCENERY_SHADES = 10;
+/** Number of different drawings of the dirt around the foot of each kind of scenery. */
+const FOOTING_VARIANTS = 4;
+/** Gaps in the bottom of the scenery up to this width are covered by the same dirt, in pixels. */
+const FOOTING_GAP = 6;
 /** Share of the grass clumps that are missing along the front edge of a mound. */
 const MOUND_GRASS_GAPS = 0.35;
-/** Opacity of a platform while the player is hidden behind or under the platform. */
+/** Opacity of a high platform while the player is hidden behind or under the platform. */
 const PLATFORM_SEE_THROUGH = 0.5;
 /** How long a platform takes to appear or disappear in the top-down view (milliseconds). */
 const PLATFORM_FADE_TIME = 200;
@@ -116,13 +149,11 @@ const MOUND_HEAPS = [
 ];
 /** How far pits, mounds and platforms outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
-/** Color of the pit wall at the rim: the orange of the distant hills in the side view. */
-const PIT_RIM_COLOR = [0xb5, 0x60, 0x32];
 /** How far down the picture of a pit the wall reaches its darkest color: 1 is the whole height. */
 const PIT_WALL_SHARE = 0.8;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
 const PIT_FALL_TIME = 500;
-/** Outline that keeps the black player visible on the black floor. */
+/** Outline that keeps the black player visible on the dark floor. */
 const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
 const VIEW_CHANGE_TIME = 1500;
@@ -143,12 +174,13 @@ const NEAR_SCENERY_GROWTH = 1;
 const DEPTH = {
   background: 0,
   floor: 1,
+  shadows: 2,
+  // The pits cover the shadows, because there is no ground for a shadow to fall on.
   pits: 3,
   standing: 10,
   tiles: 20,
   nearScenery: 25,
   sidePlayer: 30,
-  button: 100,
 };
 
 type Direction = 'up' | 'down' | 'left' | 'right';
@@ -172,6 +204,8 @@ interface Mound extends Pit {
 /** A platform that floats above the floor. The player can walk under and jump up through it. */
 interface Platform extends PlatformPlacement {
   image: Phaser.GameObjects.Image;
+  /** Shadow on the floor under the platform. */
+  shadow: Phaser.GameObjects.Image;
   band: Band;
   shape: PlatformShape;
   texture: Phaser.Textures.CanvasTexture;
@@ -185,6 +219,9 @@ interface SceneryPiece extends SceneryPlacement {
   /** Ground row that the piece stands on in the side view. */
   ground: number;
   image: Phaser.GameObjects.Image;
+  shadow: Phaser.GameObjects.Image;
+  /** Dirt that covers the flat bottom of the piece in the top-down view. */
+  footing: Phaser.GameObjects.Image;
   zones: Phaser.GameObjects.Zone[];
   /** How far the solid base reaches back from `floorY`. */
   baseDepth: number;
@@ -199,6 +236,7 @@ interface SceneryPiece extends SceneryPlacement {
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
   private outline!: Phaser.GameObjects.Image;
+  private playerShadow!: Phaser.GameObjects.Image;
   /** Stands in for the player sprite while the player is above the top-down floor. */
   private raisedPlayer!: Phaser.GameObjects.Image;
   /** Height of the feet above the top-down floor, in side-view pixels. */
@@ -239,11 +277,18 @@ export class MainScene extends Phaser.Scene {
   /** The raised areas in the side view, with their grass and rough edges. */
   private raisedGround!: Phaser.Tilemaps.TilemapLayer;
   private groundCollider!: Phaser.Physics.Arcade.Collider;
+  /** The low piece of scenery that the player is jumping over in the top-down view. */
+  private crossing?: SceneryPiece;
   private sceneryCollider!: Phaser.Physics.Arcade.Collider;
-  private viewButton!: Phaser.GameObjects.Text;
   private view: View = 'side';
   private lastOnGround = -Infinity;
   private lastJumpPress = -Infinity;
+  /** Direction of the current dash: -1 for left, 1 for right, or 0 without a dash. */
+  private dash = 0;
+  private dashEnd = -Infinity;
+  /** Whether the player can still dash once in the air. */
+  private canAirDash = true;
+  private lastTap = { direction: 0, time: -Infinity };
   /** Whether the player can still jump once more in the air. */
   private canDoubleJump = true;
 
@@ -278,13 +323,17 @@ export class MainScene extends Phaser.Scene {
     this.createScenery();
     this.createTiles();
     this.createPlayer();
-    this.createViewButton();
     this.groundCollider = this.physics.add.collider(this.player, [
       this.ground,
       this.raisedGround,
       this.platforms,
     ]);
-    this.sceneryCollider = this.physics.add.collider(this.player, this.bases);
+    this.sceneryCollider = this.physics.add.collider(
+      this.player,
+      this.bases,
+      undefined,
+      (_player, base) => !this.canCross(base as Phaser.GameObjects.Zone),
+    );
 
     this.selectBand(this.bandTop);
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
@@ -329,12 +378,51 @@ export class MainScene extends Phaser.Scene {
     return this.cursors.shift.isDown ? SPRINT_SPEED : WALK_SPEED;
   }
 
+  /** Starts a dash after a double tap to the left or right, and stops the dash when time is up. */
+  private updateDash(time: number, onGround: boolean): void {
+    if (onGround) {
+      this.canAirDash = true;
+    }
+    if (this.dash !== 0 && time >= this.dashEnd) {
+      this.dash = 0;
+    }
+    for (const [name, direction] of [['left', -1], ['right', 1]] as const) {
+      // Check both keys, because JustDown also clears the key press.
+      const taps = [this.cursors[name], this.wasd[name]].filter((key) =>
+        Phaser.Input.Keyboard.JustDown(key),
+      );
+      if (taps.length === 0) {
+        continue;
+      }
+      const isDoubleTap =
+        this.lastTap.direction === direction && time - this.lastTap.time <= DOUBLE_TAP_TIME;
+      const isReady = this.dash === 0 && time >= this.dashEnd + DASH_COOLDOWN;
+      if (isDoubleTap && isReady && (onGround || this.canAirDash)) {
+        this.dash = direction;
+        this.dashEnd = time + DASH_TIME;
+        this.canAirDash = onGround;
+        this.lastTap = { direction: 0, time: -Infinity };
+      } else {
+        this.lastTap = { direction, time };
+      }
+    }
+  }
+
+  private stopDash(): void {
+    this.dash = 0;
+  }
+
   private updateSideView(time: number): void {
     const body = this.player.body;
     const onGround = body.blocked.down;
 
     const direction = this.horizontalInput();
+    this.updateDash(time, onGround);
     this.player.setVelocityX(direction * this.moveSpeed);
+    if (this.dash !== 0) {
+      // A dash goes straight ahead, also in the air.
+      this.player.setVelocity(this.dash * DASH_SPEED, 0);
+    }
 
     if (onGround) {
       this.lastOnGround = time;
@@ -347,17 +435,19 @@ export class MainScene extends Phaser.Scene {
     }
     if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
       this.player.setVelocityY(-JUMP_SPEED);
+      this.stopDash();
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
     } else if (jumpPresses.length > 0 && this.canDoubleJump) {
       this.player.setVelocityY(-JUMP_SPEED);
+      this.stopDash();
       this.lastJumpPress = -Infinity;
       this.canDoubleJump = false;
     } else if (!this.jumpKeys.some((key) => key.isDown) && body.velocity.y < -SHORT_JUMP_SPEED) {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
     }
 
-    if (!onGround || body.velocity.y < 0) {
+    if (!onGround || body.velocity.y < 0 || this.dash !== 0) {
       this.player.play('jump', true);
     } else {
       this.player.play(direction !== 0 ? 'walk' : 'idle', true);
@@ -380,11 +470,16 @@ export class MainScene extends Phaser.Scene {
     const x = this.horizontalInput();
     const y = Number(this.isHeld('down')) - Number(this.isHeld('up'));
     const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(this.moveSpeed);
+    this.updateDash(time, this.height <= this.elevationOf(this.ledgeBelowPlayer()));
+    if (this.dash !== 0) {
+      velocity.set(this.dash * DASH_SPEED, 0);
+    }
     this.player.setVelocity(velocity.x, velocity.y);
 
     this.keepOffMounds();
+    this.updateCrossing();
     const inAir = this.updateTopDownJump(time, seconds);
-    if (inAir) {
+    if (inAir || this.dash !== 0) {
       this.player.play('jump', true);
     } else {
       this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
@@ -394,8 +489,42 @@ export class MainScene extends Phaser.Scene {
 
     const { center } = this.player.body;
     const pit = this.pits.find((candidate) => this.isInsidePit(candidate, center.x, center.y));
-    if (pit && this.height === 0) {
+    if (pit && this.height === 0 && this.dash === 0) {
       this.fallIntoPit(pit);
+    }
+  }
+
+  /** Whether the player is high enough to pass over a solid area, or is already on the way across. */
+  private canCross(base: Phaser.GameObjects.Zone): boolean {
+    const piece = this.scenery.find(({ zones }) => zones.includes(base));
+    return piece !== undefined && (piece === this.crossing || this.isAboveLowScenery(piece));
+  }
+
+  private isAboveLowScenery({ frame }: SceneryPiece): boolean {
+    const { height } = SCENERY_FRAMES[frame];
+    return height <= LOW_SCENERY_HEIGHT && this.height >= height;
+  }
+
+  /** Follows a jump over low scenery, and moves a player who comes down too early off the piece. */
+  private updateCrossing(): void {
+    const { position, width, height, center } = this.player.body;
+    const findBase = (piece?: SceneryPiece) =>
+      piece?.zones.find(
+        (base) =>
+          position.x + width > base.x &&
+          position.x < base.x + base.width &&
+          position.y + height > base.y &&
+          position.y < base.y + base.height,
+      );
+    if (!findBase(this.crossing)) {
+      this.crossing = this.scenery.find(
+        (piece) => this.isAboveLowScenery(piece) && findBase(piece),
+      );
+    }
+    const base = findBase(this.crossing);
+    if (this.crossing && base && !this.isAboveLowScenery(this.crossing)) {
+      const isBehind = center.y < base.y + base.height / 2;
+      this.player.setVelocityY(isBehind ? -SLIDE_OFF_SPEED : SLIDE_OFF_SPEED);
     }
   }
 
@@ -417,17 +546,21 @@ export class MainScene extends Phaser.Scene {
     }
     if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
       this.climbSpeed = JUMP_SPEED;
+      this.stopDash();
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
     } else if (isJumpPressed && this.canDoubleJump) {
       this.climbSpeed = JUMP_SPEED;
+      this.stopDash();
       this.lastJumpPress = -Infinity;
       this.canDoubleJump = false;
     } else if (!space.isDown && this.climbSpeed > SHORT_JUMP_SPEED) {
       this.climbSpeed = SHORT_JUMP_SPEED;
     }
 
-    this.climbSpeed = Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
+    // A dash in the air keeps the height.
+    this.climbSpeed =
+      this.dash !== 0 ? 0 : Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
     this.height += this.climbSpeed * seconds;
     const inAir = this.height > support;
     if (!inAir) {
@@ -490,6 +623,7 @@ export class MainScene extends Phaser.Scene {
     }
     const target = this.view === 'side' ? 'topDown' : 'side';
     this.view = 'changing';
+    this.stopDash();
     this.player.setVelocity(0, 0);
     this.player.body.enable = false;
     this.player.play('idle', true);
@@ -594,6 +728,7 @@ export class MainScene extends Phaser.Scene {
     this.height = 0;
     this.climbSpeed = 0;
     this.jumpScale = 1;
+    this.crossing = undefined;
   }
 
   /** The highest mound or platform that the player is on or above in the side view, if any. */
@@ -616,6 +751,7 @@ export class MainScene extends Phaser.Scene {
     this.lastJumpPress = -Infinity;
     // Forget a jump key that was pressed while the camera was moving.
     this.jumpKeys.forEach((key) => key.reset());
+    this.lastTap = { direction: 0, time: -Infinity };
 
     this.groundCollider.active = isSide;
     this.sceneryCollider.active = !isSide;
@@ -638,7 +774,6 @@ export class MainScene extends Phaser.Scene {
     } else if (!this.behindScenery) {
       this.player.setDepth(DEPTH.sidePlayer);
     }
-    this.viewButton.setText(isSide ? 'Top-down view (1)' : 'Side view (1)');
   }
 
   /** Chooses the band of the map that the side view shows, and sorts the scenery into it. */
@@ -716,7 +851,9 @@ export class MainScene extends Phaser.Scene {
     if (tilt > 0) {
       const farEdge = Math.round(GROUND_ROW * TILE * (1 - tilt));
       const nearEdge = GROUND_ROW * TILE + slide;
-      this.floor.fillStyle(FLOOR_COLOR);
+      // The black ground of the side view gets its brown color while the camera moves.
+      const [red, green, blue] = mixColors([0, 0, 0], GROUND_COLOR, tilt);
+      this.floor.fillStyle(Phaser.Display.Color.GetColor(red, green, blue));
       this.floor.fillRect(0, farEdge, MAP_SIZE, nearEdge - farEdge);
     }
 
@@ -737,9 +874,16 @@ export class MainScene extends Phaser.Scene {
     for (const platform of this.floaters) {
       // So far the picture is on the floor. Heights look shorter from above.
       const shorten = platform.band === 'inside' ? 1 - (1 - HEIGHT_FROM_ABOVE) * tilt : HEIGHT_FROM_ABOVE;
+      const floorY = platform.image.y;
       platform.image.y -= Math.round(this.elevationOf(platform) * shorten);
       // Platforms that are out of reach are hidden from above, so they fade while the camera moves.
-      platform.image.setAlpha(this.isWithinReach(platform) ? 1 : 1 - tilt);
+      const isShown = this.isWithinReach(platform);
+      platform.image.setAlpha(isShown ? 1 : 1 - tilt);
+      platform.shadow
+        .setPosition(platform.image.x, floorY)
+        .setScale(1, tilt)
+        .setAlpha(isShown ? tilt : 0)
+        .setVisible(tilt > 0);
       // The pictures stay in the side view, so that they keep their place between the scenery.
       platform.image.setVisible(platform.band === 'inside' || tilt > 0);
       // Seen from above, anyone under the platform is behind the picture, so sort by the front edge.
@@ -762,7 +906,9 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    for (const { image, x, floorY, sideX, ground, band } of this.scenery) {
+    const shade = Math.round(tilt * SCENERY_SHADES);
+    for (const { frame, image, shadow, footing, x, floorY, sideX, ground, band } of this.scenery) {
+      image.setTexture(`scenery-${shade}`, frame);
       let depth = DEPTH.standing;
       let scale = 1;
       if (band === 'inside') {
@@ -789,6 +935,18 @@ export class MainScene extends Phaser.Scene {
       image.setScale(scale);
       image.setVisible(band === 'inside' || tilt > 0);
       image.setDepth(depth + floorY / 1000);
+      shadow
+        .setPosition(image.x + (image.width * scale) / 2, image.y)
+        .setScale(scale, scale * tilt)
+        .setAlpha(tilt)
+        .setVisible(tilt > 0);
+      // The dirt rises from the ground line, right in front of the piece.
+      footing
+        .setPosition(image.x + (image.width * scale) / 2, image.y)
+        .setScale(scale, scale * tilt)
+        .setAlpha(tilt)
+        .setDepth(image.depth + 0.0002)
+        .setVisible(tilt > 0);
     }
     this.hint.y = this.bandTop + TILE;
     this.hint.setAlpha(1 - tilt);
@@ -836,7 +994,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   /**
-   * Hides the platforms that are out of reach in the top-down view, and makes a platform
+   * Hides the high platforms that are out of reach in the top-down view, and makes a high platform
    * see-through while the platform covers the player.
    */
   private fadePlatforms(seconds: number): void {
@@ -851,11 +1009,15 @@ export class MainScene extends Phaser.Scene {
         Math.abs(x - image.x) < (image.width + PLAYER_BODY.width) / 2 &&
         feetY > top &&
         feetY - PLAYER_BODY.height < top + image.height;
-      let alpha = isCovering ? PLATFORM_SEE_THROUGH : 1;
+      // Low platforms, which a normal jump reaches from the ground, always stay solid.
+      const isHigh = this.elevationOf(platform) > JUMP_HEIGHT;
+      let alpha = isHigh && isCovering ? PLATFORM_SEE_THROUGH : 1;
       if (!this.isWithinReach(platform)) {
         alpha = 0;
       }
       image.setAlpha(image.alpha + Phaser.Math.Clamp(alpha - image.alpha, -step, step));
+      // The shadow only gives a platform away once the platform itself appears.
+      platform.shadow.setAlpha(Math.min(1, image.alpha / PLATFORM_SEE_THROUGH));
     }
   }
 
@@ -1071,29 +1233,12 @@ export class MainScene extends Phaser.Scene {
   private sortPlayerByFeet(y = this.player.y, ledge = this.ledgeBelowPlayer()): void {
     // On top of a mound or a platform, the player is in front of all of it.
     const ledgeY = ledge ? (ledge.image.depth - DEPTH.standing) * 1000 : 0;
-    const feetY = Math.max(y + FEET_OFFSET, ledgeY);
+    // The same goes for low scenery during a jump over the piece.
+    const feetY = Math.max(y + FEET_OFFSET, ledgeY, this.crossing?.floorY ?? 0);
     // While the camera moves, near scenery is drawn in front of the ground. A player who stands
     // that near moves along, to stay in front of the scenery that is farther away.
     const isNear = this.view === 'changing' && feetY > this.bandTop + NEAR_SCENERY_TOP;
     this.player.setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + (feetY + 0.5) / 1000);
-  }
-
-  private createViewButton(): void {
-    this.viewButton = this.add
-      .text(this.scale.width - 8, 8, '', {
-        fontFamily: 'monospace',
-        fontSize: '10px',
-        color: '#f4d873',
-        backgroundColor: '#3b1c12',
-        padding: { x: 6, y: 4 },
-      })
-      .setOrigin(1, 0)
-      .setScrollFactor(0)
-      .setDepth(DEPTH.button)
-      .setInteractive({ useHandCursor: true })
-      .on('pointerover', () => this.viewButton.setColor('#ffffff'))
-      .on('pointerout', () => this.viewButton.setColor('#f4d873'))
-      .on('pointerdown', () => this.changeView());
   }
 
   private createBackgrounds(): void {
@@ -1147,31 +1292,47 @@ export class MainScene extends Phaser.Scene {
 
   /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
   private createGrass(): void {
-    const colors = { 'bright-grass': BRIGHT_GRASS_COLOR, 'dark-grass': WALL_COLOR };
+    const colors = { 'bright-grass': BRIGHT_COLOR, 'dark-grass': DIRT_COLOR };
     for (const [key, color] of Object.entries(colors)) {
       if (this.textures.exists(key)) {
         continue;
       }
       const tileset = this.textures.get('tileset').getSourceImage() as HTMLImageElement;
-      const texture = this.textures.createCanvas(key, GRASS_TILES.length * TILE, TILE)!;
+      const room = GRASS_SPECK_ROOM;
+      const frameWidth = TILE + 2 * room;
+      const frameHeight = TILE + room;
+      const texture = this.textures.createCanvas(key, GRASS_TILES.length * frameWidth, frameHeight)!;
       const context = texture.getContext();
       GRASS_TILES.forEach((tile, index) => {
         const tileX = (tile % TILESET_COLUMNS) * TILE;
         const tileY = Math.floor(tile / TILESET_COLUMNS) * TILE;
-        context.drawImage(tileset, tileX, tileY, TILE, TILE, index * TILE, 0, TILE, TILE);
-        texture.add(index, 0, index * TILE, 0, TILE, TILE);
+        const left = index * frameWidth;
+        context.drawImage(tileset, tileX, tileY, TILE, TILE, left + room, 0, TILE, TILE);
+        texture.add(index, 0, left, 0, frameWidth, frameHeight);
       });
       context.globalCompositeOperation = 'source-in';
-      context.fillStyle = `rgb(${color.join(', ')})`;
+      context.fillStyle = toCss(color);
       context.fillRect(0, 0, texture.width, texture.height);
+      // Specks of shadow behind the grass, close to the foot.
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = `rgba(0, 0, 0, ${SHADOW_ALPHA})`;
+      for (let x = 0; x < texture.width; x++) {
+        for (let y = TILE - 3; y < frameHeight; y++) {
+          const across = Math.abs((x % frameWidth) + 0.5 - frameWidth / 2) / (frameWidth / 2);
+          const down = Math.abs(y + 0.5 - TILE) / room;
+          if (crumble(x, y) > 0.35 + 0.65 * Math.hypot(across, down)) {
+            context.fillRect(x, y, 1, 1);
+          }
+        }
+      }
       texture.refresh();
     }
 
     this.tufts = scatterGrass(MAP_SIZE, TILE, [...this.pits, ...this.mounds]).map(
       ({ x, footY, isBright }) => {
         const frame = Phaser.Math.Between(0, GRASS_TILES.length - 1);
-        const image = this.add.image(x, footY, isBright ? 'bright-grass' : 'dark-grass', frame);
-        return { image: image.setOrigin(0, 1), footY };
+        const image = this.add.image(x - GRASS_SPECK_ROOM, footY, isBright ? 'bright-grass' : 'dark-grass', frame);
+        return { image: image.setOrigin(0, TILE / (TILE + GRASS_SPECK_ROOM)), footY };
       },
     );
   }
@@ -1269,7 +1430,58 @@ export class MainScene extends Phaser.Scene {
     const image = this.add
       .image((x + width / 2) * TILE, mapY, key)
       .setOrigin(0.5, size.topY / size.height);
-    return { ...placement, image, band: 'inside', shape, texture, drawnTilt: -1 };
+    const shadow = this.createShadow(`shadow-${type}`, [
+      { x: 0, y: 0, width: shape.width, height: 2 * shape.length },
+    ]);
+    return { ...placement, image, shadow, band: 'inside', shape, texture, drawnTilt: -1 };
+  }
+
+  /** Adds a shadow for ovals that are measured from the position of the shadow. */
+  private createShadow(key: string, ovals: ShadowOval[]): Phaser.GameObjects.Image {
+    if (!this.textures.exists(key)) {
+      const reachX = Math.max(...ovals.map(({ x, width }) => Math.abs(x) + width / 2));
+      const reachY = Math.max(...ovals.map(({ y, height }) => Math.abs(y) + height / 2));
+      const middleX = Math.ceil(reachX) + SHADOW_MARGIN;
+      const middleY = Math.ceil(reachY) + SHADOW_MARGIN;
+      const texture = this.textures.createCanvas(key, 2 * middleX, 2 * middleY)!;
+      drawShadow(
+        texture.getContext(),
+        ovals.map((oval) => ({ ...oval, x: oval.x + middleX, y: oval.y + middleY })),
+      );
+      texture.refresh();
+    }
+    return this.add.image(0, 0, key).setDepth(DEPTH.shadows);
+  }
+
+  /** Adds the dirt around the foot of a piece of scenery, in one of a few different drawings. */
+  private createFooting(name: SceneryName): Phaser.GameObjects.Image {
+    const key = `footing-${name}-${Phaser.Math.Between(1, FOOTING_VARIANTS)}`;
+    const { side, top, bottom } = FOOTING_ROOM;
+    if (!this.textures.exists(key)) {
+      const { width } = SCENERY_FRAMES[name];
+      const texture = this.textures.createCanvas(key, width + 2 * side, top + bottom)!;
+      drawFooting(texture.getContext(), this.findContacts(name), this.grassFrom(0));
+      texture.refresh();
+    }
+    return this.add.image(0, 0, key).setOrigin(0.5, top / (top + bottom));
+  }
+
+  /** Finds where the bottom row of a piece of scenery touches the ground. */
+  private findContacts(name: SceneryName): Contact[] {
+    const frame = this.textures.getFrame('scenery-0', name);
+    const contacts: Contact[] = [];
+    for (let x = 0; x < frame.width; x++) {
+      if (!this.isPixelVisible(frame, x, frame.height - 1)) {
+        continue;
+      }
+      const last = contacts[contacts.length - 1];
+      if (last && x - last.x - last.width <= FOOTING_GAP) {
+        last.width = x + 1 - last.x;
+      } else {
+        contacts.push({ x, width: 1 });
+      }
+    }
+    return contacts;
   }
 
   /** Looks up the pixels of the grass that starts at a column of the level. */
@@ -1313,10 +1525,7 @@ export class MainScene extends Phaser.Scene {
         if (Math.hypot(dx, dy) < Math.hypot(edge.x, edge.y) - bumps[row % bumps.length]) {
           rim = rim < 0 ? y : rim;
           const depth = Math.min(1, (y - rim) / (height * PIT_WALL_SHARE));
-          const color = PIT_RIM_COLOR.map((value, channel) =>
-            Math.round(Phaser.Math.Linear(value, WALL_COLOR[channel], depth)),
-          );
-          context.fillStyle = `rgb(${color.join(', ')})`;
+          context.fillStyle = toCss(mixColors(BRIGHT_COLOR, PIT_COLOR, depth));
           context.fillRect(x, y, 1, 1);
         }
       }
@@ -1324,11 +1533,36 @@ export class MainScene extends Phaser.Scene {
     texture.refresh();
   }
 
-  private createScenery(): void {
-    const texture = this.textures.get('scenery');
+  /** Copies the scenery with its colors between the side view (0) and the top-down view (1). */
+  private createSceneryTexture(key: string, share: number): void {
+    const source = this.textures.get('scenery').getSourceImage() as HTMLImageElement;
+    const areas = Object.values(SCENERY_FRAMES);
+    const width = Math.max(...areas.map((area) => area.x + area.width));
+    const height = Math.max(...areas.map((area) => area.y + area.height));
+    const texture = this.textures.createCanvas(key, width, height)!;
+    const context = texture.getContext();
+    context.drawImage(source, 0, 0);
+
+    const pixels = context.getImageData(0, 0, width, height);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      const color = SCENERY_COLORS.find(({ side }) =>
+        side.every((value, channel) => value === pixels.data[index + channel]),
+      );
+      if (color) {
+        pixels.data.set(mixColors(color.side, color.topDown, share), index);
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    texture.refresh();
     for (const [name, area] of Object.entries(SCENERY_FRAMES)) {
-      if (!texture.has(name)) {
-        texture.add(name, 0, area.x, area.y, area.width, area.height);
+      texture.add(name, 0, area.x, area.y, area.width, area.height);
+    }
+  }
+
+  private createScenery(): void {
+    for (let shade = 0; shade <= SCENERY_SHADES; shade++) {
+      if (!this.textures.exists(`scenery-${shade}`)) {
+        this.createSceneryTexture(`scenery-${shade}`, shade / SCENERY_SHADES);
       }
     }
     this.scenery = scatterScenery(MAP_SIZE, TILE, [
@@ -1340,13 +1574,24 @@ export class MainScene extends Phaser.Scene {
       sideX: placement.x,
       ground: GROUND_ROW,
       zones: this.createSceneryBases(placement),
-      image: this.add.image(placement.x, placement.floorY, 'scenery', placement.frame).setOrigin(0, 1),
+      shadow: this.createShadow(
+        `shadow-${placement.frame}`,
+        SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
+          // Wider than the base, and a little to the right, away from the light.
+          x: x + width / 2 - SCENERY_FRAMES[placement.frame].width / 2 + 3,
+          y: 2 - depth / 2,
+          width: width * 1.15 + 14,
+          height: depth + 11,
+        })),
+      ),
+      footing: this.createFooting(placement.frame),
+      image: this.add.image(placement.x, placement.floorY, 'scenery-0', placement.frame).setOrigin(0, 1),
       baseDepth: Math.max(...SCENERY_BASES[placement.frame].map(({ depth }) => depth)),
       band: 'inside',
     }));
     this.bases = this.scenery.flatMap(({ zones }) => zones);
 
-    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
+    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nLeft or right twice: dash\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
       fontFamily: 'monospace',
       fontSize: '10px',
       color: '#3b1c12',
@@ -1442,7 +1687,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.player = this.physics.add.sprite(0, 0, 'player-idle');
-    this.player.setMaxVelocity(SPRINT_SPEED, MAX_FALL_SPEED);
+    this.player.setMaxVelocity(DASH_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
     this.player.play('idle');
@@ -1453,6 +1698,7 @@ export class MainScene extends Phaser.Scene {
     this.outline = this.add
       .image(0, 0, 'outline-idle', 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
+    this.playerShadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]).setAlpha(0);
     this.raisedPlayer = this.add.image(0, 0, 'player-idle', 0).setOrigin(0.5, 1).setVisible(false);
     this.stopJump();
     // Runs after the physics step, so the outline never lags behind the player.
@@ -1509,6 +1755,27 @@ export class MainScene extends Phaser.Scene {
       .setFlipX(player.flipX)
       .setScale(scale)
       .setDepth(player.depth - 0.0001);
+    this.updatePlayerShadow();
+  }
+
+  /** Keeps the player's shadow on the floor, mound or platform below the player. */
+  private updatePlayerShadow(): void {
+    const { player, playerShadow } = this;
+    const { x, y } = player.body.center;
+    const ledge = this.view === 'topDown' ? this.ledgeBelowPlayer() : undefined;
+    const isOverPit = !ledge && this.pits.some((pit) => this.isInsidePit(pit, x, y));
+    const target = this.view === 'topDown' && !isOverPit ? 1 : 0;
+    const step = this.game.loop.delta / PLATFORM_FADE_TIME;
+    const rise = (this.height - this.elevationOf(ledge)) / DOUBLE_JUMP_HEIGHT;
+    playerShadow
+      .setPosition(
+        player.x,
+        player.y + FEET_OFFSET - 1 - this.elevationOf(ledge) * HEIGHT_FROM_ABOVE,
+      )
+      // The shadow gets smaller while the player is high above the ground.
+      .setScale(1 - 0.4 * Phaser.Math.Clamp(rise, 0, 1))
+      .setAlpha(playerShadow.alpha + Phaser.Math.Clamp(target - playerShadow.alpha, -step, step))
+      .setDepth(ledge ? player.depth - 0.0002 : DEPTH.shadows);
   }
 
   private respawn(): void {
