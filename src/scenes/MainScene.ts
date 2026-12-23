@@ -7,6 +7,7 @@ import {
   PLATFORM_TILES,
   PLAYER_START,
   SCENERY,
+  SCENERY_BASES,
   SCENERY_FRAMES,
 } from '../levels/level1';
 
@@ -29,6 +30,8 @@ const PLAYER_ANIMATIONS = [
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
+/** In the top-down view only the feet collide, so the player can stand close behind things. */
+const PLAYER_FEET = { x: 28, y: 43, width: 8, height: 5 };
 
 /** Background layers from back to front. Higher scroll values look closer. */
 const BACKGROUNDS = [
@@ -74,13 +77,23 @@ export class MainScene extends Phaser.Scene {
   /** Every key that jumps in the side view. */
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
-  private scenery: { image: Phaser.GameObjects.Image; sideY: number; floorY: number }[] = [];
+  private scenery: {
+    image: Phaser.GameObjects.Image;
+    sideY: number;
+    floorY: number;
+    baseDepth: number;
+  }[] = [];
+  /** True while the player walks behind the scenery in the side view. */
+  private behindScenery = false;
+  /** Pixels of the textures that were checked for overlap, by texture key. */
+  private pixels = new Map<string, ImageData>();
   private hint!: Phaser.GameObjects.Text;
   private floor!: Phaser.GameObjects.Graphics;
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
   private platforms!: Phaser.Tilemaps.TilemapLayer;
   private groundCollider!: Phaser.Physics.Arcade.Collider;
+  private sceneryCollider!: Phaser.Physics.Arcade.Collider;
   private viewButton!: Phaser.GameObjects.Text;
   private view: View = 'side';
   private lastOnGround = -Infinity;
@@ -107,6 +120,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.behindScenery = false;
     this.createBackgrounds();
     this.floor = this.add.graphics().setDepth(DEPTH.floor);
     this.createScenery();
@@ -114,8 +128,8 @@ export class MainScene extends Phaser.Scene {
     this.createPlayer();
     this.createViewButton();
     this.groundCollider = this.physics.add.collider(this.player, [this.ground, this.platforms]);
+    this.sceneryCollider = this.physics.add.collider(this.player, this.createSceneryBases());
 
-    this.physics.world.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
     this.cameras.main.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
@@ -181,6 +195,14 @@ export class MainScene extends Phaser.Scene {
       this.player.play(direction !== 0 ? 'walk' : 'idle', true);
     }
 
+    // Once the player has walked out into full view, the player passes in front of the scenery.
+    // In the air, gaps between branches do not count, so the player must be clear of every piece.
+    const inTheOpen = onGround || this.sceneryAt(this.player.x).length === 0;
+    if (this.behindScenery && direction !== 0 && inTheOpen && !this.isCoveredByScenery()) {
+      this.behindScenery = false;
+      this.player.setDepth(DEPTH.sidePlayer);
+    }
+
     if (this.player.y > LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
       this.respawn();
     }
@@ -220,8 +242,12 @@ export class MainScene extends Phaser.Scene {
     const from = { x: this.player.x, y: this.player.y };
     const to =
       target === 'topDown'
-        ? { x: from.x, y: TOP_DOWN_FEET_Y - FEET_OFFSET }
+        ? { x: from.x, y: this.topDownFeetY(from.x) - FEET_OFFSET }
         : this.nearestGroundPosition(from.x);
+    if (target === 'side') {
+      const feetY = from.y + FEET_OFFSET;
+      this.behindScenery = this.sceneryAt(to.x).some(({ floorY }) => floorY > feetY);
+    }
 
     this.tweens.addCounter({
       from: 0,
@@ -235,13 +261,17 @@ export class MainScene extends Phaser.Scene {
           Phaser.Math.Linear(from.x, to.x, progress),
           Phaser.Math.Linear(from.y, to.y, progress),
         );
-        this.sortPlayerByFeet();
+        if (this.behindScenery) {
+          this.player.setDepth(DEPTH.standing);
+        } else {
+          this.sortPlayerByFeet();
+        }
       },
       onComplete: () => {
         this.applyTilt(target === 'topDown' ? 1 : 0);
+        this.startView(target);
         this.player.body.reset(to.x, to.y);
         this.player.body.enable = true;
-        this.startView(target);
       },
     });
   }
@@ -256,11 +286,20 @@ export class MainScene extends Phaser.Scene {
     this.jumpKeys.forEach((key) => key.reset());
 
     this.groundCollider.active = isSide;
+    this.sceneryCollider.active = !isSide;
+    const shape = isSide ? PLAYER_BODY : PLAYER_FEET;
+    this.player.body.setSize(shape.width, shape.height, false);
+    this.player.body.setOffset(shape.x, shape.y);
+    // In the top-down view, stop the feet early enough to keep the head on the screen.
+    const topEdge = isSide ? 0 : PLAYER_BODY.height - PLAYER_FEET.height;
+    this.physics.world.setBounds(0, topEdge, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT - topEdge);
     this.player.body.setAllowGravity(isSide);
     // In the side view the player can fall into pits, so the bottom edge is open.
     this.physics.world.setBoundsCollision(true, true, !isSide, !isSide);
     if (isSide) {
-      this.player.setDepth(DEPTH.sidePlayer);
+      this.player.setDepth(this.behindScenery ? DEPTH.standing : DEPTH.sidePlayer);
+    } else {
+      this.behindScenery = false;
     }
     this.viewButton.setText(isSide ? 'Top-down view (1)' : 'Side view (1)');
   }
@@ -325,6 +364,68 @@ export class MainScene extends Phaser.Scene {
     );
   }
 
+  /** Where the feet go on the top-down floor: behind the scenery if the player is behind it now. */
+  private topDownFeetY(x: number): number {
+    const pieces = this.behindScenery ? this.sceneryAt(x) : [];
+    return Math.min(
+      TOP_DOWN_FEET_Y,
+      ...pieces.map(({ floorY, baseDepth }) => floorY - baseDepth - 2),
+    );
+  }
+
+  /** Finds the scenery that the player's body overlaps horizontally. */
+  private sceneryAt(x: number) {
+    const halfWidth = PLAYER_BODY.width / 2;
+    return this.scenery.filter(
+      ({ image }) => x + halfWidth > image.x && x - halfWidth < image.x + image.width,
+    );
+  }
+
+  /** Whether any visible pixel of the player overlaps a visible pixel of the scenery. */
+  private isCoveredByScenery(): boolean {
+    const { player } = this;
+    const { frameWidth, frameHeight } = PLAYER_FRAME;
+    const left = Math.round(player.x) - frameWidth / 2;
+    const top = Math.round(player.y) - frameHeight / 2;
+
+    return this.scenery.some(({ image }) => {
+      const imageTop = image.y - image.height;
+      // Only look at the part where the two pictures overlap.
+      const startX = Math.max(left, image.x);
+      const endX = Math.min(left + frameWidth, image.x + image.width);
+      const startY = Math.max(top, imageTop);
+      const endY = Math.min(top + frameHeight, image.y);
+      for (let y = startY; y < endY; y++) {
+        for (let x = startX; x < endX; x++) {
+          const playerX = player.flipX ? frameWidth - 1 - (x - left) : x - left;
+          if (
+            this.isPixelVisible(player.frame, playerX, y - top) &&
+            this.isPixelVisible(image.frame, x - image.x, y - imageTop)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+  }
+
+  private isPixelVisible(frame: Phaser.Textures.Frame, x: number, y: number): boolean {
+    const { key } = frame.texture;
+    let pixels = this.pixels.get(key);
+    if (!pixels) {
+      const source = frame.texture.getSourceImage() as HTMLImageElement;
+      const canvas = document.createElement('canvas');
+      canvas.width = source.width;
+      canvas.height = source.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(source, 0, 0);
+      pixels = context.getImageData(0, 0, source.width, source.height);
+      this.pixels.set(key, pixels);
+    }
+    return pixels.data[((frame.cutY + y) * pixels.width + frame.cutX + x) * 4 + 3] > 0;
+  }
+
   /** Draws the player in front of scenery that stands farther away, and behind nearer scenery. */
   private sortPlayerByFeet(): void {
     this.player.setDepth(DEPTH.standing + (this.player.y + FEET_OFFSET + 0.5) / 1000);
@@ -371,6 +472,7 @@ export class MainScene extends Phaser.Scene {
       image: this.add.image(x * TILE, ground * TILE, 'scenery', frame).setOrigin(0, 1),
       sideY: ground * TILE,
       floorY,
+      baseDepth: Math.max(...SCENERY_BASES[frame].map(({ depth }) => depth)),
     }));
 
     this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nUp, W or Space: jump\n1: change view', {
@@ -379,6 +481,19 @@ export class MainScene extends Phaser.Scene {
       color: '#3b1c12',
     });
     this.hint.setDepth(DEPTH.standing);
+  }
+
+  /** Creates the invisible solid areas that the scenery covers on the top-down floor. */
+  private createSceneryBases(): Phaser.GameObjects.Zone[] {
+    return SCENERY.flatMap(({ frame, x, floorY }) =>
+      SCENERY_BASES[frame].map((base) => {
+        const zone = this.add
+          .zone(x * TILE + base.x, floorY - base.depth, base.width, base.depth)
+          .setOrigin(0);
+        this.physics.add.existing(zone, true);
+        return zone;
+      }),
+    );
   }
 
   private createTiles(): void {
@@ -442,8 +557,6 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.player = this.physics.add.sprite(0, 0, 'player-idle');
-    this.player.body.setSize(PLAYER_BODY.width, PLAYER_BODY.height, false);
-    this.player.body.setOffset(PLAYER_BODY.x, PLAYER_BODY.y);
     this.player.setMaxVelocity(WALK_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
@@ -494,6 +607,8 @@ export class MainScene extends Phaser.Scene {
   }
 
   private respawn(): void {
+    this.behindScenery = false;
+    this.player.setDepth(DEPTH.sidePlayer);
     this.player.body.reset(PLAYER_START.x * TILE, PLAYER_START.y * TILE);
   }
 }

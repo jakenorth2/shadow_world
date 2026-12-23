@@ -56,6 +56,32 @@ export const SCENERY_FRAMES = {
 };
 
 /**
+ * Solid areas on the floor in the top-down view, in pixels. `x` is measured from the left edge of
+ * the piece. `depth` is how far the area reaches back from the front of the piece.
+ */
+export const SCENERY_BASES: Record<
+  keyof typeof SCENERY_FRAMES,
+  { x: number; width: number; depth: number }[]
+> = {
+  // Trees and posts: only the trunk, and a little depth.
+  tree: [{ x: 18, width: 22, depth: 8 }],
+  bigTree: [{ x: 15, width: 30, depth: 10 }],
+  pine: [{ x: 8, width: 13, depth: 7 }],
+  crookedTree: [{ x: 66, width: 40, depth: 10 }],
+  signpost: [{ x: 9, width: 7, depth: 5 }],
+  // Small objects.
+  fence: [{ x: 2, width: 58, depth: 4 }],
+  cart: [{ x: 0, width: 76, depth: 12 }],
+  graves: [{ x: 3, width: 42, depth: 8 }],
+  // Buildings. The house is as shallow as the trees. The arch has two pillars with a passage between them.
+  house: [{ x: 3, width: 154, depth: 10 }],
+  arch: [
+    { x: 0, width: 16, depth: 24 },
+    { x: 42, width: 17, depth: 24 },
+  ],
+};
+
+/**
  * Scenery. `x` is the left edge. `ground` is the row the piece stands on in the side view, and
  * `floorY` is the height in pixels where the piece stands on the floor in the top-down view.
  */
