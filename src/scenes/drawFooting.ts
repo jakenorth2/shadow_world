@@ -1,3 +1,4 @@
+import { DIRT_BRIGHTNESS, createDirtTexture } from './dirtTexture';
 import { heapSlope } from './drawMound';
 import { SCENERY_COLORS, toCss } from './palette';
 import { crumble } from './shadows';
@@ -121,4 +122,13 @@ export function drawFooting(
       }
     }
   }
+  // Cracks, specks and rubble in the dirt.
+  const { width, height } = context.canvas;
+  const image = context.getImageData(0, 0, width, height);
+  createDirtTexture(width, height).forEach((mark, index) => {
+    for (let channel = 0; channel < 3; channel++) {
+      image.data[index * 4 + channel] *= DIRT_BRIGHTNESS[mark];
+    }
+  });
+  context.putImageData(image, 0, 0);
 }

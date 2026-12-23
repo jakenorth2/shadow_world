@@ -122,6 +122,21 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   ],
 };
 
+/**
+ * Parts of the scenery that hang over the ground beside the base, and also cast a shadow, in pixels.
+ * `x` is the middle, measured from the left edge of the piece, and `y` from the front of the piece.
+ */
+export const SCENERY_OVERHANGS: Partial<
+  Record<SceneryName, { x: number; y: number; width: number; height: number }[]>
+> = {
+  // The leaning trunk, the big branch, and the thin branches at the end.
+  crookedTree: [
+    { x: 56, y: -3, width: 48, height: 16 },
+    { x: 29, y: -5, width: 46, height: 19 },
+    { x: 7, y: -2, width: 28, height: 10 },
+  ],
+};
+
 /** How many of each piece to scatter over the top-down map. */
 export const SCENERY_COUNTS: Record<SceneryName, number> = {
   tree: 22,

@@ -8,6 +8,7 @@ import {
   PLAYER_START,
   SCENERY_BASES,
   SCENERY_FRAMES,
+  SCENERY_OVERHANGS,
   type SceneryName,
   type GroundArea,
 } from '../levels/level1';
@@ -24,6 +25,8 @@ import {
   type TerrainPlacement,
 } from '../levels/scatter';
 import {
+  GRASS_PATCH_WIDTH,
+  createFootShade,
   HEIGHT_FROM_ABOVE,
   drawMound,
   drawPlatform,
@@ -41,6 +44,8 @@ import {
   mixColors,
   toCss,
 } from './palette';
+import { createBoards, createHorizontalBoards } from './createBoards';
+import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
@@ -122,6 +127,8 @@ const FOOTING_VARIANTS = 4;
 const FOOTING_GAP = 6;
 /** Share of the grass clumps that are missing along the front edge of a mound. */
 const MOUND_GRASS_GAPS = 0.35;
+/** Width of the boards that run from left to right on some of the platforms, in pixels. */
+const BOARD_WIDTH = 4;
 /** Opacity of a high platform while the player is hidden behind or under the platform. */
 const PLATFORM_SEE_THROUGH = 0.5;
 /** How long a platform takes to appear or disappear in the top-down view (milliseconds). */
@@ -1287,7 +1294,11 @@ export class MainScene extends Phaser.Scene {
       TILE,
       this.pits,
       this.mounds,
-    ).map((placement, index) => this.createFloater(placement, `platform-${index}`));
+    ).map((placement, index, all) => {
+      // Of every type, one platform gets grass, the next one gets boards, and so on.
+      const earlier = all.slice(0, index).filter(({ type }) => type === placement.type);
+      return this.createFloater(placement, `platform-${index}`, earlier.length % 2 === 0);
+    });
   }
 
   /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
@@ -1382,14 +1393,16 @@ export class MainScene extends Phaser.Scene {
         };
       }),
     );
+    const sizes = { width: width * TILE, length: (width * TILE * OVAL_FLATNESS) / 2, wall };
+    const size = measureMound(sizes);
     const shape: MoundShape = {
+      ...sizes,
       heaps,
       frontGaps,
       footDirt,
       footGrass,
-      width: width * TILE,
-      length: (width * TILE * OVAL_FLATNESS) / 2,
-      wall,
+      dirtTexture: createDirtTexture(size.width, size.height),
+      footShade: createFootShade(sizes.width),
       bumps,
       hasGrass: this.grassFrom(x),
     };
@@ -1397,7 +1410,6 @@ export class MainScene extends Phaser.Scene {
     if (this.textures.exists(key)) {
       this.textures.remove(key);
     }
-    const size = measureMound(shape);
     const texture = this.textures.createCanvas(key, size.width, size.height)!;
     const image = this.add
       .image((x + width / 2) * TILE, mapY, key)
@@ -1406,7 +1418,11 @@ export class MainScene extends Phaser.Scene {
     return { ...placement, image, band: 'inside', shape, texture, drawnTilt: -1 };
   }
 
-  private createFloater(placement: PlatformPlacement, key: string): Platform {
+  private createFloater(
+    placement: PlatformPlacement,
+    key: string,
+    isGrassy: boolean,
+  ): Platform {
     const { type, x, width, mapY } = placement;
     const tiles: number[][] = PLATFORM_TILES[type];
     const shape: PlatformShape = {
@@ -1421,6 +1437,24 @@ export class MainScene extends Phaser.Scene {
         ),
       hasGrass: this.grassFrom(x),
     };
+    // Boards have a notch between them in the top edge of the artwork.
+    const seams = Array.from({ length: shape.width }, (_, column) => column).filter(
+      (column) => !shape.hasDirt(column, 0),
+    );
+    if (seams.length > 0) {
+      shape.boards = createBoards(shape.width, 2 * shape.length, seams);
+    } else if (isGrassy) {
+      // One patch for every two tiles, each somewhere in its own part of the platform.
+      const share = 2 * TILE;
+      shape.grass = Array.from({ length: shape.width / share }, (_, index) => ({
+        x: index * share + Phaser.Math.Between(3, share - GRASS_PATCH_WIDTH - 3),
+        position: Phaser.Math.FloatBetween(0, 0.6),
+      }));
+    } else {
+      const rows = 2 * shape.length;
+      const lines = Array.from({ length: rows / BOARD_WIDTH - 1 }, (_, i) => (i + 1) * BOARD_WIDTH);
+      shape.boards = createHorizontalBoards(shape.width, rows, lines);
+    }
 
     if (this.textures.exists(key)) {
       this.textures.remove(key);
@@ -1576,13 +1610,16 @@ export class MainScene extends Phaser.Scene {
       zones: this.createSceneryBases(placement),
       shadow: this.createShadow(
         `shadow-${placement.frame}`,
-        SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
-          // Wider than the base, and a little to the right, away from the light.
-          x: x + width / 2 - SCENERY_FRAMES[placement.frame].width / 2 + 3,
-          y: 2 - depth / 2,
-          width: width * 1.15 + 14,
-          height: depth + 11,
-        })),
+        [
+          ...SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
+            // Wider than the base, and a little to the right, away from the light.
+            x: x + width / 2 + 3,
+            y: 2 - depth / 2,
+            width: width * 1.15 + 14,
+            height: depth + 11,
+          })),
+          ...(SCENERY_OVERHANGS[placement.frame] ?? []),
+        ].map((oval) => ({ ...oval, x: oval.x - SCENERY_FRAMES[placement.frame].width / 2 })),
       ),
       footing: this.createFooting(placement.frame),
       image: this.add.image(placement.x, placement.floorY, 'scenery-0', placement.frame).setOrigin(0, 1),

@@ -1,18 +1,29 @@
+import { BoardMark } from './createBoards';
+import { DIRT_BRIGHTNESS } from './dirtTexture';
 import { BRIGHT_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
 import { SHADOW_ALPHA, crumble } from './shadows';
 
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
-const MARGIN = 4;
+const MARGIN = 4  ;
 /** Room on both sides of the mound for the heaps of dirt, in pixels. */
 const SIDE_ROOM = 50;
 /** Room below the wall for the loose dirt and grass at its foot, in pixels. */
 const FOOT_ROOM = 20;
 /** How far the shadow of the wall, the dirt and the heaps reaches over the ground, in pixels. */
 const FOOT_SHADOW = 7;
+/** How much lighter the shadow gets for each side that touches the bare ground, from 0 to 1. */
+const SHADOW_EDGE_FADE = 0.18;
+/** Strength of the cracks, rubble and specks on the wall: 1 is as strong as around the scenery. */
+const WALL_ROUGHNESS = 0.55;
 /** Height of the part at the bottom of the wall that breaks up into the ground, in pixels. */
 const WALL_TAPER = 9;
 /** Brightness of the loose dirt around the foot of the wall, compared to the wall. */
 const LOOSE_DIRT_BRIGHTNESS = 0.87;
+/** Brightness of the lines between boards and of the damage to boards, compared to the boards. */
+const SEAM_BRIGHTNESS = 0.72;
+const DAMAGE_BRIGHTNESS = 0.58;
+/** Width of a patch of grass on a platform, in pixels. */
+export const GRASS_PATCH_WIDTH = 16;
 /** Room above the mound for the grass, in pixels. */
 const GRASS_ROOM = 16;
 /** Heights look shorter from above: their size there, compared to the side view. */
@@ -31,6 +42,13 @@ enum Part {
   FootGrass,
   /** Shadow on the ground around the foot of the wall. */
   Shadow,
+  /** Line between two boards on the top of a platform, and damage to a board. */
+  Seam,
+  Damage,
+  /** Opening between two boards in the front edge, which gets no outline. */
+  Notch,
+  /** Flat ground that shows through the crumbs at the foot of the wall, without any shadow. */
+  Ground,
 }
 
 export interface MoundShape {
@@ -54,6 +72,10 @@ export interface MoundShape {
    * left end to 1 for the right end.
    */
   heaps: { x: number; offset: number; radius: number; height: number; peak: number }[];
+  /** Marks on the dirt for every pixel of the picture, from `createDirtTexture`. */
+  dirtTexture: Uint8Array;
+  /** How dark the foot of the wall is in every column of the picture, from 0 to 1. */
+  footShade: number[];
 }
 
 /**
@@ -67,8 +89,24 @@ export function heapSlope(across: number, peak: number): number {
   return (1 + Math.cos((fromPeak / slopeWidth) * Math.PI)) / 2;
 }
 
+/**
+ * Spreads the dark spots along the foot of a wall unevenly. The left and right ends are in shadow.
+ * Along the front the spots come in patches, with only a few around the middle.
+ */
+export function createFootShade(moundWidth: number): number[] {
+  const [first, second] = [1, 2].map(() => Math.random() * 2 * Math.PI);
+  return Array.from({ length: moundWidth + 2 * SIDE_ROOM }, (_, column) => {
+    const across = Math.min(1, Math.abs((column - SIDE_ROOM) / (moundWidth / 2) - 1));
+    const patch = (2 + Math.sin(column / 7 + first) + Math.sin(column / 17 + second)) / 4;
+    const spots = (0.15 + 0.6 * across ** 1.5) * Math.min(1, 1.8 * patch ** 1.5);
+    // The left and right ends stand in a fuller shadow, which fades out towards the front.
+    const side = Math.min(1, Math.max(0, (across - 0.6) / 0.3));
+    return Math.max(spots, side * (0.7 + 0.3 * patch));
+  });
+}
+
 /** Size of the picture that `drawMound` needs, and the row of the middle of the mound's base. */
-export function measureMound({ width, length, wall }: MoundShape) {
+export function measureMound({ width, length, wall }: Pick<MoundShape, 'width' | 'length' | 'wall'>) {
   const baseY = GRASS_ROOM + wall + length + 1;
   return { width: width + 2 * SIDE_ROOM, height: baseY + length + MARGIN + FOOT_ROOM, baseY };
 }
@@ -203,16 +241,54 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
       const index = y * width + column;
       if (parts[index] === Part.Empty) {
         distance++;
-        if (crumble(column, y) > distance / FOOT_SHADOW) {
+        const share = shape.footShade[column] * (1 - distance / FOOT_SHADOW);
+        if (share > 0 && crumble(column, y) < share) {
           parts[index] = Part.Shadow;
         }
       } else {
         distance = 0;
+        if (parts[index] === Part.Gap && crumble(column, y) > shape.footShade[column]) {
+          parts[index] = Part.Ground;
+        }
       }
     }
   }
 
-  paintParts(context, parts, width, height, tilt);
+  smoothFoot(parts, width, height, topY);
+  paintParts(context, parts, width, height, tilt, shape.dirtTexture);
+}
+
+/** Removes single specks around the foot of the wall, and closes small holes in the shadow. */
+function smoothFoot(parts: Uint8Array, width: number, height: number, top: number): void {
+  const before = parts.slice();
+  const isDark = (part: Part) => part === Part.Shadow || part === Part.Gap;
+  const isFlat = (part: Part) => part === Part.Empty || part === Part.Ground;
+  for (let y = Math.max(top, 1); y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const index = y * width + x;
+      const part: Part = before[index];
+      if (!isDark(part) && !isFlat(part) && part !== Part.LooseDirt) {
+        continue;
+      }
+      let dark = 0;
+      let flat = 0;
+      for (const row of [-width, 0, width]) {
+        for (let column = -1; column <= 1; column++) {
+          const neighbor: Part = before[index + row + column];
+          dark += Number(isDark(neighbor));
+          flat += Number(isFlat(neighbor));
+        }
+      }
+      // The counts include the pixel itself.
+      if (part === Part.LooseDirt) {
+        parts[index] = flat >= 7 ? Part.Empty : part;
+      } else if (isDark(part) && dark <= 3) {
+        parts[index] = part === Part.Gap ? Part.Ground : Part.Empty;
+      } else if (isFlat(part) && dark >= 5) {
+        parts[index] = part === Part.Ground ? Part.Gap : Part.Shadow;
+      }
+    }
+  }
 }
 
 export interface PlatformShape {
@@ -223,7 +299,14 @@ export interface PlatformShape {
   drop: number;
   /** Whether the artwork has a pixel at `x` along the platform and `y` pixels below its top. */
   hasDirt: (x: number, y: number) => boolean;
-  /** Whether the grass has a pixel at `x` along the platform and `y` pixels above its foot. */
+  /** Marks on a top that is made of boards: `2 * length` rows of `width` pixels. */
+  boards?: Uint8Array;
+  /**
+   * Patches of grass on the top. `x` is the left edge, and `position` is where the foot is, from -1
+   * at the back edge to 1 at the front edge.
+   */
+  grass?: { x: number; position: number }[];
+  /** Whether the grass has a pixel at `x` along a row of patches and `y` pixels above its foot. */
   hasGrass: (x: number, y: number) => boolean;
 }
 
@@ -254,19 +337,27 @@ export function drawPlatform(
       parts[y * width + x + MARGIN] = part;
     };
     for (let y = topY - reach; y < topY + reach; y++) {
-      set(y, Part.Top);
+      // The marks are squeezed together while the top is still partly closed.
+      const row = Math.floor((y - topY) / tilt + shape.length);
+      const mark = shape.boards?.[row * shape.width + x];
+      set(y, mark === BoardMark.Seam ? Part.Seam : mark === BoardMark.Damage ? Part.Damage : Part.Top);
     }
     for (let y = 0; y < Math.round(shape.drop * shorten); y++) {
       if (shape.hasDirt(x, Math.floor(y / shorten))) {
         set(topY + reach + y, Part.Wall);
+      } else if (y === 0) {
+        set(topY + reach, Part.Notch);
       }
     }
-    // A few tufts on the top.
-    const foot = topY + Math.round(length * 0.35);
-    for (let y = 0; y < GRASS_ROOM; y++) {
-      const isInside = foot - 1 - y >= topY - reach && foot <= topY + reach;
-      if (Math.abs(across) < 0.6 && isInside && shape.hasGrass(x, y)) {
-        set(foot - 1 - y, Part.Tuft);
+    for (const [index, patch] of (shape.grass ?? []).entries()) {
+      const foot = topY + Math.round(length * patch.position);
+      if (x < patch.x || x >= patch.x + GRASS_PATCH_WIDTH || foot > topY + reach) {
+        continue;
+      }
+      for (let y = 0; y < GRASS_ROOM && foot - 1 - y >= topY - reach; y++) {
+        if (shape.hasGrass(index * GRASS_PATCH_WIDTH + x - patch.x, y)) {
+          set(foot - 1 - y, Part.Tuft);
+        }
       }
     }
   }
@@ -280,6 +371,7 @@ function paintParts(
   width: number,
   height: number,
   tilt: number,
+  dirtTexture?: Uint8Array,
 ): void {
   const image = context.createImageData(width, height);
   const paint = (index: number, color: Color, brightness: number, alpha: number) => {
@@ -290,15 +382,33 @@ function paintParts(
     image.data[start + 3] = alpha * 255;
   };
   const isTop = (part: Part | undefined) =>
-    part === Part.Top || part === Part.Grass || part === Part.Tuft;
+    part === Part.Top ||
+    part === Part.Grass ||
+    part === Part.Tuft ||
+    part === Part.Seam ||
+    part === Part.Damage;
   for (let index = 0; index < parts.length; index++) {
     const part: Part = parts[index];
-    if (part === Part.Wall || part === Part.FootGrass || part === Part.Tuft) {
+    const roughness = dirtTexture ? 1 - (1 - DIRT_BRIGHTNESS[dirtTexture[index]]) * WALL_ROUGHNESS : 1;
+    if (part === Part.Wall) {
+      paint(index, DIRT_COLOR, tilt * roughness, 1);
+    } else if (part === Part.FootGrass || part === Part.Tuft) {
       paint(index, DIRT_COLOR, tilt, 1);
     } else if (part === Part.LooseDirt) {
-      paint(index, DIRT_COLOR, tilt * LOOSE_DIRT_BRIGHTNESS, 1);
+      paint(index, DIRT_COLOR, tilt * LOOSE_DIRT_BRIGHTNESS * roughness, 1);
+    } else if (part === Part.Seam) {
+      paint(index, GROUND_COLOR, tilt * SEAM_BRIGHTNESS, 1);
+    } else if (part === Part.Notch) {
+      // The notch is open in the side view, and closes while the camera tilts.
+      paint(index, GROUND_COLOR, SEAM_BRIGHTNESS, tilt);
+    } else if (part === Part.Damage) {
+      paint(index, GROUND_COLOR, tilt * DAMAGE_BRIGHTNESS, 1);
     } else if (part === Part.Shadow) {
-      paint(index, GROUND_COLOR, 0, tilt * SHADOW_ALPHA);
+      // The shadow gets lighter where the shadow meets the bare ground.
+      const bareSides = [index - 1, index + 1, index - width, index + width].filter(
+        (neighbor) => parts[neighbor] === Part.Empty,
+      ).length;
+      paint(index, GROUND_COLOR, 0, tilt * SHADOW_ALPHA * (1 - SHADOW_EDGE_FADE * bareSides));
     } else if (part !== Part.Empty) {
       // Specks of shadow between the crumbs of the wall, and at the foot of the grass on the top.
       const isUnderTuft =
