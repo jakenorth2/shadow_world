@@ -6,10 +6,10 @@ import {
   PLATFORMS,
   PLATFORM_TILES,
   PLAYER_START,
-  SCENERY,
   SCENERY_BASES,
   SCENERY_FRAMES,
 } from '../levels/level1';
+import { scatterScenery, type SceneryPlacement } from '../levels/scatterScenery';
 
 const TILE = 16;
 const WALK_SPEED = 110;
@@ -49,26 +49,50 @@ const GRASS_TILES = [28, 29, 30, 28, 31, 29, 30, 32];
 
 const LEVEL_PIXEL_WIDTH = LEVEL_WIDTH * TILE;
 const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
+/** The top-down map is a square that is as wide as the side-view level. */
+const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 
 const FLOOR_COLOR = 0x000000;
 /** Outline that keeps the black player visible on the black floor. */
 const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
 const VIEW_CHANGE_TIME = 1500;
-/** Where the player's feet end up when the view changes to top-down. */
-const TOP_DOWN_FEET_Y = 165;
 /** Distance from the middle of the player frame to the feet. */
 const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
+/** Where the feet usually end up on the screen in the top-down view: the middle of the screen. */
+const TOP_DOWN_FEET_Y = LEVEL_PIXEL_HEIGHT / 2 + FEET_OFFSET;
 /** How far the ground slides down: enough to push the highest ground off the screen. */
 const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - Math.min(...GROUND.map(({ top }) => top)) * TILE;
+/** How far scenery below the window slides down: more than the tallest piece. */
+const NEAR_SCENERY_SLIDE =
+  Math.max(...Object.values(SCENERY_FRAMES).map(({ height }) => height)) + TILE;
 
-/** Drawing order. Scenery and the top-down player are sorted by where they stand. */
-const DEPTH = { background: 0, floor: 1, standing: 10, tiles: 20, sidePlayer: 30, button: 100 };
+/** Drawing order. Scenery and the player are sorted by where they stand on the map. */
+const DEPTH = {
+  background: 0,
+  floor: 1,
+  standing: 10,
+  tiles: 20,
+  nearScenery: 25,
+  sidePlayer: 30,
+  button: 100,
+};
 
 type Direction = 'up' | 'down' | 'left' | 'right';
 type View = 'side' | 'changing' | 'topDown';
 
-/** The level, which can be played from the side or, after a camera tilt, from above. */
+interface SceneryPiece extends SceneryPlacement {
+  image: Phaser.GameObjects.Image;
+  /** How far the solid base reaches back from `floorY`. */
+  baseDepth: number;
+  /** Where the piece stands compared to the band of the map that the side view shows. */
+  band: 'above' | 'inside' | 'below';
+}
+
+/**
+ * The world is a square map seen from above. The side view shows one band of the map, as high as
+ * the screen, with everything in the band standing on the ground of the level.
+ */
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
   private outline!: Phaser.GameObjects.Image;
@@ -77,12 +101,11 @@ export class MainScene extends Phaser.Scene {
   /** Every key that jumps in the side view. */
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
-  private scenery: {
-    image: Phaser.GameObjects.Image;
-    sideY: number;
-    floorY: number;
-    baseDepth: number;
-  }[] = [];
+  private scenery: SceneryPiece[] = [];
+  /** Solid areas of the scenery on the top-down map. */
+  private bases: Phaser.GameObjects.Zone[] = [];
+  /** Top edge, on the map, of the band that the side view shows. */
+  private bandTop = 0;
   /** True while the player walks behind the scenery in the side view. */
   private behindScenery = false;
   /** Pixels of the textures that were checked for overlap, by texture key. */
@@ -121,16 +144,18 @@ export class MainScene extends Phaser.Scene {
 
   create(): void {
     this.behindScenery = false;
+    this.bandTop = (MAP_SIZE - LEVEL_PIXEL_HEIGHT) / 2;
     this.createBackgrounds();
-    this.floor = this.add.graphics().setDepth(DEPTH.floor);
+    // The floor stays with the screen vertically, so it fills the window anywhere on the map.
+    this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
     this.createScenery();
     this.createTiles();
     this.createPlayer();
     this.createViewButton();
     this.groundCollider = this.physics.add.collider(this.player, [this.ground, this.platforms]);
-    this.sceneryCollider = this.physics.add.collider(this.player, this.createSceneryBases());
+    this.sceneryCollider = this.physics.add.collider(this.player, this.bases);
 
-    this.cameras.main.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
+    this.selectBand(this.bandTop);
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
     this.createControls();
@@ -203,7 +228,7 @@ export class MainScene extends Phaser.Scene {
       this.player.setDepth(DEPTH.sidePlayer);
     }
 
-    if (this.player.y > LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
+    if (this.player.y > this.bandTop + LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
       this.respawn();
     }
   }
@@ -240,13 +265,16 @@ export class MainScene extends Phaser.Scene {
     this.player.play('idle', true);
 
     const from = { x: this.player.x, y: this.player.y };
-    const to =
-      target === 'topDown'
-        ? { x: from.x, y: this.topDownFeetY(from.x) - FEET_OFFSET }
-        : this.nearestGroundPosition(from.x);
-    if (target === 'side') {
+    let to: { x: number; y: number };
+    if (target === 'topDown') {
+      to = this.findTopDownPosition(from.x);
+      this.sortPlayerByFeet(to.y);
+    } else {
+      this.selectBand(Math.round(this.cameras.main.scrollY));
+      to = this.nearestGroundPosition(from.x);
       const feetY = from.y + FEET_OFFSET;
       this.behindScenery = this.sceneryAt(to.x).some(({ floorY }) => floorY > feetY);
+      this.sortPlayerByFeet(from.y);
     }
 
     this.tweens.addCounter({
@@ -261,11 +289,6 @@ export class MainScene extends Phaser.Scene {
           Phaser.Math.Linear(from.x, to.x, progress),
           Phaser.Math.Linear(from.y, to.y, progress),
         );
-        if (this.behindScenery) {
-          this.player.setDepth(DEPTH.standing);
-        } else {
-          this.sortPlayerByFeet();
-        }
       },
       onComplete: () => {
         this.applyTilt(target === 'topDown' ? 1 : 0);
@@ -287,21 +310,39 @@ export class MainScene extends Phaser.Scene {
 
     this.groundCollider.active = isSide;
     this.sceneryCollider.active = !isSide;
+    this.player.body.setAllowGravity(isSide);
     const shape = isSide ? PLAYER_BODY : PLAYER_FEET;
     this.player.body.setSize(shape.width, shape.height, false);
     this.player.body.setOffset(shape.x, shape.y);
-    // In the top-down view, stop the feet early enough to keep the head on the screen.
-    const topEdge = isSide ? 0 : PLAYER_BODY.height - PLAYER_FEET.height;
-    this.physics.world.setBounds(0, topEdge, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT - topEdge);
-    this.player.body.setAllowGravity(isSide);
-    // In the side view the player can fall into pits, so the bottom edge is open.
-    this.physics.world.setBoundsCollision(true, true, !isSide, !isSide);
     if (isSide) {
-      this.player.setDepth(this.behindScenery ? DEPTH.standing : DEPTH.sidePlayer);
+      // The player can fall into pits, so the bottom edge is open.
+      this.physics.world.setBounds(0, this.bandTop, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
     } else {
+      // Stop the feet early enough at the top of the map to keep the head on the screen.
+      const topEdge = PLAYER_BODY.height - PLAYER_FEET.height;
+      this.physics.world.setBounds(0, topEdge, MAP_SIZE, MAP_SIZE - topEdge);
+      this.cameras.main.setBounds(0, 0, MAP_SIZE, MAP_SIZE);
+    }
+    this.physics.world.setBoundsCollision(true, true, !isSide, !isSide);
+    if (!isSide) {
       this.behindScenery = false;
+    } else if (!this.behindScenery) {
+      this.player.setDepth(DEPTH.sidePlayer);
     }
     this.viewButton.setText(isSide ? 'Top-down view (1)' : 'Side view (1)');
+  }
+
+  /** Chooses the band of the map that the side view shows, and sorts the scenery into it. */
+  private selectBand(top: number): void {
+    this.bandTop = top;
+    this.cameras.main.setBounds(0, top, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
+    for (const piece of this.scenery) {
+      if (piece.floorY < top) {
+        piece.band = 'above';
+      } else {
+        piece.band = piece.floorY > top + LEVEL_PIXEL_HEIGHT ? 'below' : 'inside';
+      }
+    }
   }
 
   /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
@@ -315,9 +356,10 @@ export class MainScene extends Phaser.Scene {
 
     // The ground slides down, and the platforms fade out on the way.
     const slide = Math.round(GROUND_SLIDE * tilt);
-    this.ground.y = slide;
-    this.details.y = slide;
-    this.platforms.y = slide;
+    for (const layer of [this.ground, this.details, this.platforms]) {
+      layer.y = this.bandTop + slide;
+      layer.setVisible(tilt < 1);
+    }
     this.platforms.setAlpha(Math.max(0, 1 - 2 * tilt));
 
     // The floor grows upwards from the top edge of the ground.
@@ -331,11 +373,24 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    for (const { image, sideY, floorY } of this.scenery) {
-      const y = Phaser.Math.Linear(sideY, floorY, tilt);
-      image.y = Math.round(y);
-      image.setDepth(DEPTH.standing + y / 1000);
+    for (const { image, x, floorY, sideX, ground, band } of this.scenery) {
+      let depth = DEPTH.standing;
+      if (band === 'inside') {
+        const sideY = this.bandTop + ground * TILE;
+        image.x = Math.round(Phaser.Math.Linear(sideX, x, tilt));
+        image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
+      } else {
+        // Scenery below the window leaves through the bottom. Scenery above is out of sight.
+        const nearSlide = band === 'below' ? NEAR_SCENERY_SLIDE * (1 - tilt) : 0;
+        image.setPosition(x, Math.round(floorY + nearSlide));
+        if (band === 'below' && tilt < 1) {
+          depth = DEPTH.nearScenery;
+        }
+      }
+      image.setVisible(band === 'inside' || tilt > 0);
+      image.setDepth(depth + floorY / 1000);
     }
+    this.hint.y = this.bandTop + TILE;
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
   }
@@ -357,38 +412,78 @@ export class MainScene extends Phaser.Scene {
     const margin = PLAYER_BODY.width;
     const spots = GROUND.map((area) => ({
       x: Phaser.Math.Clamp(x, area.x * TILE + margin, (area.x + area.width) * TILE - margin),
-      y: area.top * TILE - FEET_OFFSET,
+      y: this.bandTop + area.top * TILE - FEET_OFFSET,
     }));
     return spots.reduce((best, spot) =>
       Math.abs(spot.x - x) < Math.abs(best.x - x) ? spot : best,
     );
   }
 
-  /** Where the feet go on the top-down floor: behind the scenery if the player is behind it now. */
-  private topDownFeetY(x: number): number {
-    const pieces = this.behindScenery ? this.sceneryAt(x) : [];
-    return Math.min(
-      TOP_DOWN_FEET_Y,
-      ...pieces.map(({ floorY, baseDepth }) => floorY - baseDepth - 2),
+  /**
+   * Finds where the player should stand on the top-down map: behind the scenery that covers the
+   * player in the side view, or otherwise in front of the scenery that the player covers.
+   */
+  private findTopDownPosition(x: number): { x: number; y: number } {
+    const pieces = this.sceneryAt(x);
+    const covering = this.behindScenery
+      ? pieces.filter(({ image }) => image.depth > this.player.depth)
+      : [];
+
+    let feetY: number;
+    let step: number;
+    if (covering.length > 0) {
+      feetY = Math.min(...covering.map(({ floorY, baseDepth }) => floorY - baseDepth - 2));
+      step = -4;
+    } else {
+      feetY = Math.max(
+        this.bandTop + TOP_DOWN_FEET_Y,
+        ...pieces.map(({ floorY }) => floorY + PLAYER_FEET.height + 2),
+      );
+      step = 4;
+    }
+
+    // Move away from any solid area at that spot, first in the direction that keeps the order.
+    for (const direction of [step, -step]) {
+      for (let y = feetY; y >= PLAYER_BODY.height && y <= MAP_SIZE; y += direction) {
+        if (this.isFloorFree(x, y)) {
+          return { x, y: y - FEET_OFFSET };
+        }
+      }
+    }
+    return { x, y: feetY - FEET_OFFSET };
+  }
+
+  private isFloorFree(x: number, feetY: number): boolean {
+    const halfWidth = PLAYER_FEET.width / 2;
+    return !this.bases.some(
+      (base) =>
+        x + halfWidth > base.x &&
+        x - halfWidth < base.x + base.width &&
+        feetY > base.y &&
+        feetY - PLAYER_FEET.height < base.y + base.height,
     );
   }
 
-  /** Finds the scenery that the player's body overlaps horizontally. */
-  private sceneryAt(x: number) {
+  /** Finds the scenery that the player's body overlaps horizontally in the side view. */
+  private sceneryAt(x: number): SceneryPiece[] {
     const halfWidth = PLAYER_BODY.width / 2;
     return this.scenery.filter(
-      ({ image }) => x + halfWidth > image.x && x - halfWidth < image.x + image.width,
+      ({ image, sideX, band }) =>
+        band === 'inside' && x + halfWidth > sideX && x - halfWidth < sideX + image.width,
     );
   }
 
-  /** Whether any visible pixel of the player overlaps a visible pixel of the scenery. */
+  /** Whether any visible pixel of the player is hidden by scenery in front of the player. */
   private isCoveredByScenery(): boolean {
     const { player } = this;
     const { frameWidth, frameHeight } = PLAYER_FRAME;
     const left = Math.round(player.x) - frameWidth / 2;
     const top = Math.round(player.y) - frameHeight / 2;
 
-    return this.scenery.some(({ image }) => {
+    return this.scenery.some(({ image, band }) => {
+      if (band !== 'inside' || image.depth < player.depth) {
+        return false;
+      }
       const imageTop = image.y - image.height;
       // Only look at the part where the two pictures overlap.
       const startX = Math.max(left, image.x);
@@ -427,8 +522,8 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Draws the player in front of scenery that stands farther away, and behind nearer scenery. */
-  private sortPlayerByFeet(): void {
-    this.player.setDepth(DEPTH.standing + (this.player.y + FEET_OFFSET + 0.5) / 1000);
+  private sortPlayerByFeet(y = this.player.y): void {
+    this.player.setDepth(DEPTH.standing + (y + FEET_OFFSET + 0.5) / 1000);
   }
 
   private createViewButton(): void {
@@ -468,12 +563,13 @@ export class MainScene extends Phaser.Scene {
         texture.add(name, 0, area.x, area.y, area.width, area.height);
       }
     }
-    this.scenery = SCENERY.map(({ frame, x, ground, floorY }) => ({
-      image: this.add.image(x * TILE, ground * TILE, 'scenery', frame).setOrigin(0, 1),
-      sideY: ground * TILE,
-      floorY,
-      baseDepth: Math.max(...SCENERY_BASES[frame].map(({ depth }) => depth)),
+    this.scenery = scatterScenery(MAP_SIZE, TILE).map((placement) => ({
+      ...placement,
+      image: this.add.image(placement.x, placement.floorY, 'scenery', placement.frame).setOrigin(0, 1),
+      baseDepth: Math.max(...SCENERY_BASES[placement.frame].map(({ depth }) => depth)),
+      band: 'inside',
     }));
+    this.bases = this.createSceneryBases();
 
     this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nUp, W or Space: jump\n1: change view', {
       fontFamily: 'monospace',
@@ -485,10 +581,10 @@ export class MainScene extends Phaser.Scene {
 
   /** Creates the invisible solid areas that the scenery covers on the top-down floor. */
   private createSceneryBases(): Phaser.GameObjects.Zone[] {
-    return SCENERY.flatMap(({ frame, x, floorY }) =>
+    return this.scenery.flatMap(({ frame, x, floorY }) =>
       SCENERY_BASES[frame].map((base) => {
         const zone = this.add
-          .zone(x * TILE + base.x, floorY - base.depth, base.width, base.depth)
+          .zone(x + base.x, floorY - base.depth, base.width, base.depth)
           .setOrigin(0);
         this.physics.add.existing(zone, true);
         return zone;
@@ -609,6 +705,6 @@ export class MainScene extends Phaser.Scene {
   private respawn(): void {
     this.behindScenery = false;
     this.player.setDepth(DEPTH.sidePlayer);
-    this.player.body.reset(PLAYER_START.x * TILE, PLAYER_START.y * TILE);
+    this.player.body.reset(PLAYER_START.x * TILE, this.bandTop + PLAYER_START.y * TILE);
   }
 }

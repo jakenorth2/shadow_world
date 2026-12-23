@@ -55,14 +55,13 @@ export const SCENERY_FRAMES = {
   arch: { x: 67, y: 356, width: 59, height: 60 },
 };
 
+export type SceneryName = keyof typeof SCENERY_FRAMES;
+
 /**
  * Solid areas on the floor in the top-down view, in pixels. `x` is measured from the left edge of
  * the piece. `depth` is how far the area reaches back from the front of the piece.
  */
-export const SCENERY_BASES: Record<
-  keyof typeof SCENERY_FRAMES,
-  { x: number; width: number; depth: number }[]
-> = {
+export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; depth: number }[]> = {
   // Trees and posts: only the trunk, and a little depth.
   tree: [{ x: 18, width: 22, depth: 8 }],
   bigTree: [{ x: 15, width: 30, depth: 10 }],
@@ -81,26 +80,16 @@ export const SCENERY_BASES: Record<
   ],
 };
 
-/**
- * Scenery. `x` is the left edge. `ground` is the row the piece stands on in the side view, and
- * `floorY` is the height in pixels where the piece stands on the floor in the top-down view.
- */
-export const SCENERY: {
-  frame: keyof typeof SCENERY_FRAMES;
-  x: number;
-  ground: number;
-  floorY: number;
-}[] = [
-  { frame: 'signpost', x: 6, ground: 11, floorY: 105 },
-  { frame: 'bigTree', x: 15, ground: 11, floorY: 105 },
-  { frame: 'cart', x: 26, ground: 11, floorY: 130 },
-  { frame: 'pine', x: 34, ground: 11, floorY: 100 },
-  { frame: 'graves', x: 39, ground: 9, floorY: 120 },
-  { frame: 'tree', x: 46, ground: 11, floorY: 120 },
-  { frame: 'house', x: 64, ground: 10, floorY: 110 },
-  { frame: 'fence', x: 74, ground: 10, floorY: 135 },
-  { frame: 'crookedTree', x: 82, ground: 11, floorY: 110 },
-  { frame: 'graves', x: 96, ground: 11, floorY: 125 },
-  { frame: 'pine', x: 103, ground: 11, floorY: 100 },
-  { frame: 'arch', x: 112, ground: 11, floorY: 130 },
-];
+/** How many of each piece to scatter over the top-down map. */
+export const SCENERY_COUNTS: Record<SceneryName, number> = {
+  tree: 22,
+  pine: 22,
+  bigTree: 14,
+  graves: 14,
+  fence: 12,
+  crookedTree: 8,
+  signpost: 8,
+  cart: 8,
+  house: 7,
+  arch: 5,
+};
