@@ -85,12 +85,14 @@ const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 const FLOOR_COLOR = 0x000000;
 /** Share of the grass clumps that are missing along the front edge of a mound. */
 const MOUND_GRASS_GAPS = 0.35;
-/** Thickness of the solid part of a floating platform, which stops a jump from below. */
-const PLATFORM_THICKNESS = 8;
 /** Opacity of a platform while the player is hidden behind or under the platform. */
 const PLATFORM_SEE_THROUGH = 0.5;
 /** How far pits, mounds and platforms outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
+/** Color of the pit wall at the rim: the orange of the distant hills in the side view. */
+const PIT_RIM_COLOR = [0xb5, 0x60, 0x32];
+/** How far down the picture of a pit the wall reaches its darkest color: 1 is the whole height. */
+const PIT_WALL_SHARE = 0.8;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
 const PIT_FALL_TIME = 500;
 /** Outline that keeps the black player visible on the black floor. */
@@ -141,7 +143,7 @@ interface Mound extends Pit {
   drawnTilt: number;
 }
 
-/** A platform that floats above the floor. The player can walk under the platform. */
+/** A platform that floats above the floor. The player can walk under and jump up through it. */
 interface Platform extends PlatformPlacement {
   image: Phaser.GameObjects.Image;
   band: Band;
@@ -203,7 +205,7 @@ export class MainScene extends Phaser.Scene {
   private floor!: Phaser.GameObjects.Graphics;
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
-  /** The floating platforms in the side view. */
+  /** Solid tiles of the platforms in the side view. The pictures of the floaters are shown instead. */
   private platforms!: Phaser.Tilemaps.TilemapLayer;
   /** The raised areas in the side view, with their grass and rough edges. */
   private raisedGround!: Phaser.Tilemaps.TilemapLayer;
@@ -374,13 +376,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.climbSpeed = Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
-    const headBefore = this.height + PLAYER_BODY.height;
     this.height += this.climbSpeed * seconds;
-    const ceiling = this.ceilingAbove(headBefore);
-    if (this.height + PLAYER_BODY.height > ceiling) {
-      this.height = ceiling - PLAYER_BODY.height;
-      this.climbSpeed = 0;
-    }
     const inAir = this.height > support;
     if (!inAir) {
       this.height = support;
@@ -399,15 +395,6 @@ export class MainScene extends Phaser.Scene {
       (ledge) => this.height >= this.elevationOf(ledge) && this.isPlayerWithin(ledge),
     );
     return ledges.sort((a, b) => a.top - b.top)[0];
-  }
-
-  /** Height of the bottom of the lowest platform over the player's head. */
-  private ceilingAbove(headHeight: number): number {
-    const bottoms = this.floaters
-      .filter((platform) => this.isPlayerWithin(platform))
-      .map((platform) => this.elevationOf(platform) - PLATFORM_THICKNESS)
-      .filter((bottom) => bottom >= headHeight);
-    return Math.min(Infinity, ...bottoms);
   }
 
   /** Height of the top of a mound or a platform above the floor, or 0 for the floor itself. */
@@ -486,6 +473,9 @@ export class MainScene extends Phaser.Scene {
           x: Phaser.Math.Clamp(from.x, ledge.image.x - reach, ledge.image.x + reach),
           y: this.bandTop + ledge.top * TILE - FEET_OFFSET,
         };
+      } else if (ledge && this.floaters.includes(ledge as Platform)) {
+        // The platform leaves the side view, so the player drops to the ground.
+        this.player.play('jump', true);
       }
       // Someone in front of or behind raised ground jumps up to the top.
       const mound = this.mounds.find(
@@ -605,8 +595,6 @@ export class MainScene extends Phaser.Scene {
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
       feature.band = findBand(feature.mapY, LEVEL_PIXEL_HEIGHT);
     }
-    this.buildGround();
-
     const pits = this.pits.filter(({ band }) => band === 'inside');
     const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
@@ -618,6 +606,29 @@ export class MainScene extends Phaser.Scene {
       );
       Object.assign(piece, findSideSpot(piece.frame, piece.x, areas, TILE));
     }
+    // A platform that scenery would cover leaves the side view through the top of the window.
+    for (const platform of this.floaters) {
+      if (platform.band === 'inside' && this.isCoveredInSideView(platform)) {
+        platform.band = 'above';
+      }
+    }
+    this.buildGround();
+  }
+
+  /** Whether scenery that stands nearer than a platform would overlap the platform in the side view. */
+  private isCoveredInSideView({ x, width, top, mapY, shape }: Platform): boolean {
+    // The platforms in pits always stay, because the player needs them to get across.
+    if (top === GROUND_ROW - 1) {
+      return false;
+    }
+    return this.scenery.some(
+      ({ image, sideX, ground, floorY, band }) =>
+        band === 'inside' &&
+        floorY > mapY &&
+        sideX < (x + width) * TILE &&
+        sideX + image.width > x * TILE &&
+        ground * TILE - image.height < top * TILE + shape.drop,
+    );
   }
 
   /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
@@ -635,11 +646,10 @@ export class MainScene extends Phaser.Scene {
       layer.y = this.bandTop + slide;
       layer.setVisible(tilt < 1);
     }
-    // The mounds and floaters take over from these tiles as soon as the camera moves.
-    for (const layer of [this.raisedGround, this.platforms]) {
-      layer.y = this.bandTop;
-      layer.setVisible(tilt === 0);
-    }
+    // The mounds take over from the raised ground as soon as the camera moves.
+    this.raisedGround.y = this.bandTop;
+    this.raisedGround.setVisible(tilt === 0);
+    this.platforms.y = this.bandTop;
 
     // The floor grows upwards from the top edge of the ground.
     this.floor.clear();
@@ -669,6 +679,11 @@ export class MainScene extends Phaser.Scene {
       const shorten = platform.band === 'inside' ? 1 - (1 - HEIGHT_FROM_ABOVE) * tilt : HEIGHT_FROM_ABOVE;
       platform.image.y -= Math.round(this.elevationOf(platform) * shorten);
       platform.image.setAlpha(1);
+      // The pictures stay in the side view, so that they keep their place between the scenery.
+      platform.image.setVisible(platform.band === 'inside' || tilt > 0);
+      // Seen from above, anyone under the platform is behind the picture, so sort by the front edge.
+      const reach = tilt === 1 ? platform.shape.length + PLAYER_FEET.height : 0;
+      platform.image.setDepth(DEPTH.standing + (platform.mapY + reach) / 1000);
     }
     this.drawLedges(tilt);
 
@@ -721,7 +736,7 @@ export class MainScene extends Phaser.Scene {
       const halfWidth = image.width / 2;
       const onScreen = image.x + halfWidth > scrollX && image.x - halfWidth < scrollX + width;
       const newTilt = band === 'inside' ? tilt : 1;
-      return tilt > 0 && drawnTilt !== newTilt && (onScreen || newTilt === 1);
+      return drawnTilt !== newTilt && (onScreen || newTilt === 0 || newTilt === 1);
     };
     for (const mound of this.mounds.filter(needsDrawing)) {
       mound.drawnTilt = mound.band === 'inside' ? tilt : 1;
@@ -1119,9 +1134,7 @@ export class MainScene extends Phaser.Scene {
     const texture = this.textures.createCanvas(key, size.width, size.height)!;
     const image = this.add
       .image((x + width / 2) * TILE, mapY, key)
-      .setOrigin(0.5, size.topY / size.height)
-      // Anyone under the platform is behind the picture, so sort by the front edge.
-      .setDepth(DEPTH.standing + (mapY + shape.length + PLAYER_FEET.height) / 1000);
+      .setOrigin(0.5, size.topY / size.height);
     return { ...placement, image, band: 'inside', shape, texture, drawnTilt: -1 };
   }
 
@@ -1145,8 +1158,6 @@ export class MainScene extends Phaser.Scene {
     const height = Math.round(width * OVAL_FLATNESS);
     const texture = this.textures.createCanvas(key, width, height)!;
     const context = texture.getContext();
-    context.fillStyle = `rgb(${WALL_COLOR.join(', ')})`;
-
     // Measure along the edge of the oval, so that the bumps have the same size all the way round.
     const outline = new Phaser.Curves.Ellipse(0, 0, width / 2, height / 2);
     const steps = 1000;
@@ -1156,14 +1167,22 @@ export class MainScene extends Phaser.Scene {
     // Repeat the bumps a whole number of times, so the pattern has no seam.
     const rows = Math.round(perimeter / bumps.length) * bumps.length;
 
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
+    for (let x = 0; x < width; x++) {
+      // The far wall is visible from above, and gets darker from the rim down.
+      let rim = -1;
+      for (let y = 0; y < height; y++) {
         const dx = x + 0.5 - width / 2;
         const dy = y + 0.5 - height / 2;
         const turn = (Math.atan2(dy / height, dx / width) / (2 * Math.PI) + 1) % 1;
         const edge = outline.getPoint(turn);
         const row = Math.floor((lengths[Math.floor(turn * steps)] / perimeter) * rows);
         if (Math.hypot(dx, dy) < Math.hypot(edge.x, edge.y) - bumps[row % bumps.length]) {
+          rim = rim < 0 ? y : rim;
+          const depth = Math.min(1, (y - rim) / (height * PIT_WALL_SHARE));
+          const color = PIT_RIM_COLOR.map((value, channel) =>
+            Math.round(Phaser.Math.Linear(value, WALL_COLOR[channel], depth)),
+          );
+          context.fillStyle = `rgb(${color.join(', ')})`;
           context.fillRect(x, y, 1, 1);
         }
       }
@@ -1224,7 +1243,7 @@ export class MainScene extends Phaser.Scene {
       (map.createBlankLayer(name, tileset)! as Phaser.Tilemaps.TilemapLayer).setDepth(DEPTH.tiles);
     this.details = createLayer('details');
     this.ground = createLayer('ground');
-    this.platforms = createLayer('platforms');
+    this.platforms = createLayer('platforms').setVisible(false);
     this.raisedGround = createLayer('raised');
   }
 
