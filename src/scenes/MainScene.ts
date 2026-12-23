@@ -3,13 +3,24 @@ import {
   GROUND,
   LEVEL_HEIGHT,
   LEVEL_WIDTH,
+  PIT_COUNTS,
+  PIT_PLATFORMS,
   PLATFORMS,
   PLATFORM_TILES,
   PLAYER_START,
   SCENERY_BASES,
   SCENERY_FRAMES,
+  type GroundArea,
 } from '../levels/level1';
-import { scatterScenery, type SceneryPlacement } from '../levels/scatterScenery';
+import {
+  PIT_FLATNESS,
+  cutPits,
+  findSideSpot,
+  scatterPits,
+  scatterScenery,
+  type PitPlacement,
+  type SceneryPlacement,
+} from '../levels/scatter';
 
 const TILE = 16;
 const WALK_SPEED = 110;
@@ -42,6 +53,7 @@ const BACKGROUNDS = [
 ];
 
 /** Tile numbers in tileset.png. */
+const TILESET_COLUMNS = 27;
 const GROUND_TILE = 109;
 const LEFT_EDGE_TILE = 108;
 const RIGHT_EDGE_TILE = 110;
@@ -53,6 +65,12 @@ const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
 const MAP_SIZE = LEVEL_PIXEL_WIDTH;
 
 const FLOOR_COLOR = 0x000000;
+/** Matches the backdrop that is visible through the pits in the side view. */
+const PIT_COLOR = '#82442b';
+/** How far pits outside the side view move away while the view changes. */
+const PIT_SLIDE = 400;
+/** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
+const PIT_FALL_TIME = 500;
 /** Outline that keeps the black player visible on the black floor. */
 const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
@@ -71,6 +89,7 @@ const NEAR_SCENERY_SLIDE =
 const DEPTH = {
   background: 0,
   floor: 1,
+  pits: 2,
   standing: 10,
   tiles: 20,
   nearScenery: 25,
@@ -79,14 +98,26 @@ const DEPTH = {
 };
 
 type Direction = 'up' | 'down' | 'left' | 'right';
-type View = 'side' | 'changing' | 'topDown';
+type View = 'side' | 'changing' | 'topDown' | 'falling';
+
+/** Where something on the map is, compared to the band of the map that the side view shows. */
+type Band = 'above' | 'inside' | 'below';
+
+interface Pit extends PitPlacement {
+  image: Phaser.GameObjects.Image;
+  band: Band;
+}
 
 interface SceneryPiece extends SceneryPlacement {
+  /** Left edge in the side view, where the piece has to stand clear of pits and steps. */
+  sideX: number;
+  /** Ground row that the piece stands on in the side view. */
+  ground: number;
   image: Phaser.GameObjects.Image;
+  zones: Phaser.GameObjects.Zone[];
   /** How far the solid base reaches back from `floorY`. */
   baseDepth: number;
-  /** Where the piece stands compared to the band of the map that the side view shows. */
-  band: 'above' | 'inside' | 'below';
+  band: Band;
 }
 
 /**
@@ -104,6 +135,9 @@ export class MainScene extends Phaser.Scene {
   private scenery: SceneryPiece[] = [];
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
+  private pits: Pit[] = [];
+  /** The ground in the side view, with holes for the pits in the current band. */
+  private groundAreas: GroundArea[] = [];
   /** Top edge, on the map, of the band that the side view shows. */
   private bandTop = 0;
   /** True while the player walks behind the scenery in the side view. */
@@ -148,6 +182,7 @@ export class MainScene extends Phaser.Scene {
     this.createBackgrounds();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
+    this.createPits();
     this.createScenery();
     this.createTiles();
     this.createPlayer();
@@ -241,6 +276,14 @@ export class MainScene extends Phaser.Scene {
     this.player.setVelocity(velocity.x, velocity.y);
     this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
     this.sortPlayerByFeet();
+
+    const { center } = this.player.body;
+    const pit = this.pits.find((candidate) =>
+      this.isInsidePit(candidate, center.x, center.y),
+    );
+    if (pit) {
+      this.fallIntoPit(pit);
+    }
   }
 
   /** Returns -1 for left, 1 for right or 0, and turns the player to face that way. */
@@ -255,7 +298,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Starts the camera tilt from the current view to the other view. */
   private changeView(): void {
-    if (this.view === 'changing') {
+    if (this.view === 'changing' || this.view === 'falling') {
       return;
     }
     const target = this.view === 'side' ? 'topDown' : 'side';
@@ -267,7 +310,14 @@ export class MainScene extends Phaser.Scene {
     const from = { x: this.player.x, y: this.player.y };
     let to: { x: number; y: number };
     if (target === 'topDown') {
-      to = this.findTopDownPosition(from.x);
+      // Someone who stands on a platform above a pit steps down next to the pit.
+      const overPit = this.pits.some(
+        ({ x, width, band }) =>
+          band === 'inside' &&
+          from.x > x * TILE - TILE / 2 &&
+          from.x < (x + width) * TILE + TILE / 2,
+      );
+      to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
       this.sortPlayerByFeet(to.y);
     } else {
       this.selectBand(Math.round(this.cameras.main.scrollY));
@@ -336,12 +386,21 @@ export class MainScene extends Phaser.Scene {
   private selectBand(top: number): void {
     this.bandTop = top;
     this.cameras.main.setBounds(0, top, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
-    for (const piece of this.scenery) {
-      if (piece.floorY < top) {
-        piece.band = 'above';
-      } else {
-        piece.band = piece.floorY > top + LEVEL_PIXEL_HEIGHT ? 'below' : 'inside';
+    const findBand = (y: number): Band => {
+      if (y < top) {
+        return 'above';
       }
+      return y > top + LEVEL_PIXEL_HEIGHT ? 'below' : 'inside';
+    };
+
+    for (const pit of this.pits) {
+      pit.band = findBand(pit.mapY);
+    }
+    this.buildGround();
+
+    for (const piece of this.scenery) {
+      piece.band = findBand(piece.floorY);
+      Object.assign(piece, findSideSpot(piece.frame, piece.x, this.groundAreas, TILE));
     }
   }
 
@@ -362,15 +421,30 @@ export class MainScene extends Phaser.Scene {
     }
     this.platforms.setAlpha(Math.max(0, 1 - 2 * tilt));
 
+    const pitsInside = this.pits.filter(({ band }) => band === 'inside');
     // The floor grows upwards from the top edge of the ground.
     this.floor.clear();
     if (tilt > 0) {
       this.floor.fillStyle(FLOOR_COLOR);
-      for (const { x, width, top } of this.floorStrips()) {
+      for (const { x, width, top } of [...this.groundAreas, ...pitsInside]) {
         const farEdge = Math.round(top * TILE * (1 - tilt));
         const nearEdge = top * TILE + slide;
         this.floor.fillRect(x * TILE, farEdge, width * TILE, nearEdge - farEdge);
       }
+    }
+
+    for (const { image, mapY, top, band } of this.pits) {
+      if (band === 'inside') {
+        // The oval opens up from a flat line at the top edge of the ground.
+        image.y = Math.round(Phaser.Math.Linear(this.bandTop + top * TILE, mapY, tilt));
+        image.setScale(1, tilt);
+      } else {
+        // Only the edge of the oval can be in the window, so it leaves through the nearest side.
+        const direction = band === 'above' ? -1 : 1;
+        image.y = Math.round(mapY + direction * PIT_SLIDE * (1 - tilt));
+        image.setScale(1);
+      }
+      image.setVisible(tilt > 0);
     }
 
     for (const { image, x, floorY, sideX, ground, band } of this.scenery) {
@@ -395,28 +469,63 @@ export class MainScene extends Phaser.Scene {
     this.outline.setAlpha(tilt);
   }
 
-  /** The ground areas, plus strips that close the pits between them. */
-  private floorStrips(): { x: number; width: number; top: number }[] {
-    return GROUND.flatMap((area, index) => {
-      const next = GROUND[index + 1];
-      const end = area.x + area.width;
-      if (!next || next.x === end) {
-        return [area];
-      }
-      return [area, { x: end, width: next.x - end, top: Math.max(area.top, next.top) }];
-    });
-  }
-
   /** Finds where the player should stand in the side view, avoiding pits. */
   private nearestGroundPosition(x: number): { x: number; y: number } {
     const margin = PLAYER_BODY.width;
-    const spots = GROUND.map((area) => ({
+    const spots = this.groundAreas.map((area) => ({
       x: Phaser.Math.Clamp(x, area.x * TILE + margin, (area.x + area.width) * TILE - margin),
       y: this.bandTop + area.top * TILE - FEET_OFFSET,
     }));
     return spots.reduce((best, spot) =>
       Math.abs(spot.x - x) < Math.abs(best.x - x) ? spot : best,
     );
+  }
+
+  private isInsidePit({ image, mapY }: Pit, x: number, y: number): boolean {
+    const dx = (x - image.x) / (image.width / 2);
+    const dy = (y - mapY) / (image.height / 2);
+    return dx * dx + dy * dy < 1;
+  }
+
+  /** Lets the player drop into a pit, and then return to the left edge of the map. */
+  private fallIntoPit({ image, mapY }: Pit): void {
+    this.view = 'falling';
+    this.player.setVelocity(0, 0);
+    this.player.body.enable = false;
+    this.player.play('jump', true);
+
+    const from = { x: this.player.x, y: this.player.y };
+    // Drift a little towards the middle, so the player does not vanish on the edge of the pit.
+    const drift = new Phaser.Math.Vector2(
+      image.x - from.x,
+      mapY - (from.y + FEET_OFFSET),
+    ).limit(12);
+    // The character fills only the lower part of the frame, so shrink towards the character.
+    const characterOffset = FEET_OFFSET - PLAYER_BODY.height / 2;
+
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: PIT_FALL_TIME,
+      ease: 'Quad.easeIn',
+      onUpdate: (tween) => {
+        const progress = tween.getValue() ?? 0;
+        this.player.setScale(1 - progress);
+        this.player.setPosition(
+          from.x + drift.x * progress,
+          from.y + (drift.y + characterOffset) * progress,
+        );
+      },
+      onComplete: () => {
+        const start = this.findFreeFloor(PLAYER_START.x * TILE, mapY + FEET_OFFSET, 4);
+        this.player.setScale(1);
+        this.player.body.reset(start.x, start.y);
+        this.player.body.enable = true;
+        this.player.play('idle', true);
+        this.sortPlayerByFeet();
+        this.view = 'topDown';
+      },
+    });
   }
 
   /**
@@ -442,7 +551,11 @@ export class MainScene extends Phaser.Scene {
       step = 4;
     }
 
-    // Move away from any solid area at that spot, first in the direction that keeps the order.
+    return this.findFreeFloor(x, feetY, step);
+  }
+
+  /** Moves up or down the map, first in steps of `step`, until the player has room to stand. */
+  private findFreeFloor(x: number, feetY: number, step: number): { x: number; y: number } {
     for (const direction of [step, -step]) {
       for (let y = feetY; y >= PLAYER_BODY.height && y <= MAP_SIZE; y += direction) {
         if (this.isFloorFree(x, y)) {
@@ -454,14 +567,25 @@ export class MainScene extends Phaser.Scene {
   }
 
   private isFloorFree(x: number, feetY: number): boolean {
-    const halfWidth = PLAYER_FEET.width / 2;
-    return !this.bases.some(
+    const left = x - PLAYER_FEET.width / 2;
+    const right = x + PLAYER_FEET.width / 2;
+    const top = feetY - PLAYER_FEET.height;
+    const onScenery = this.bases.some(
       (base) =>
-        x + halfWidth > base.x &&
-        x - halfWidth < base.x + base.width &&
+        right > base.x &&
+        left < base.x + base.width &&
         feetY > base.y &&
-        feetY - PLAYER_FEET.height < base.y + base.height,
+        top < base.y + base.height,
     );
+    // The feet overlap an oval if their nearest point to the middle is inside the oval.
+    const onPit = this.pits.some((pit) =>
+      this.isInsidePit(
+        pit,
+        Phaser.Math.Clamp(pit.image.x, left, right),
+        Phaser.Math.Clamp(pit.mapY, top, feetY),
+      ),
+    );
+    return !onScenery && !onPit;
   }
 
   /** Finds the scenery that the player's body overlaps horizontally in the side view. */
@@ -556,6 +680,62 @@ export class MainScene extends Phaser.Scene {
     }));
   }
 
+  /** Scatters oval pits over the map, with the same bumps as the side-view pits. */
+  private createPits(): void {
+    // Read how far the bumps stick out from the edge tile, for each of its 16 rows.
+    const tileset = this.textures.getFrame('tileset');
+    const tileX = (LEFT_EDGE_TILE % TILESET_COLUMNS) * TILE;
+    const tileY = Math.floor(LEFT_EDGE_TILE / TILESET_COLUMNS) * TILE;
+    const bumps = Array.from({ length: TILE }, (_, row) => {
+      let size = 0;
+      for (let column = 0; column < TILE; column++) {
+        size += Number(this.isPixelVisible(tileset, tileX + column, tileY + row));
+      }
+      return size;
+    });
+
+    for (const { width } of PIT_COUNTS) {
+      if (!this.textures.exists(`pit-${width}`)) {
+        this.createPitTexture(`pit-${width}`, width * TILE, bumps);
+      }
+    }
+    this.pits = scatterPits(MAP_SIZE, LEVEL_PIXEL_HEIGHT, TILE).map((placement) => {
+      const { x, width, mapY } = placement;
+      const image = this.add.image((x + width / 2) * TILE, mapY, `pit-${width}`);
+      return { ...placement, image: image.setDepth(DEPTH.pits), band: 'inside' };
+    });
+  }
+
+  private createPitTexture(key: string, width: number, bumps: number[]): void {
+    const height = Math.round(width * PIT_FLATNESS);
+    const texture = this.textures.createCanvas(key, width, height)!;
+    const context = texture.getContext();
+    context.fillStyle = PIT_COLOR;
+
+    // Measure along the edge of the oval, so that the bumps have the same size all the way round.
+    const outline = new Phaser.Curves.Ellipse(0, 0, width / 2, height / 2);
+    const steps = 1000;
+    outline.arcLengthDivisions = steps;
+    const lengths = outline.getLengths(steps);
+    const perimeter = lengths[steps];
+    // Repeat the bumps a whole number of times, so the pattern has no seam.
+    const rows = Math.round(perimeter / bumps.length) * bumps.length;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const dx = x + 0.5 - width / 2;
+        const dy = y + 0.5 - height / 2;
+        const turn = (Math.atan2(dy / height, dx / width) / (2 * Math.PI) + 1) % 1;
+        const edge = outline.getPoint(turn);
+        const row = Math.floor((lengths[Math.floor(turn * steps)] / perimeter) * rows);
+        if (Math.hypot(dx, dy) < Math.hypot(edge.x, edge.y) - bumps[row % bumps.length]) {
+          context.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+    texture.refresh();
+  }
+
   private createScenery(): void {
     const texture = this.textures.get('scenery');
     for (const [name, area] of Object.entries(SCENERY_FRAMES)) {
@@ -563,13 +743,15 @@ export class MainScene extends Phaser.Scene {
         texture.add(name, 0, area.x, area.y, area.width, area.height);
       }
     }
-    this.scenery = scatterScenery(MAP_SIZE, TILE).map((placement) => ({
+    this.scenery = scatterScenery(MAP_SIZE, TILE, this.pits).map((placement) => ({
       ...placement,
+      ...findSideSpot(placement.frame, placement.x, GROUND, TILE),
+      zones: this.createSceneryBases(placement),
       image: this.add.image(placement.x, placement.floorY, 'scenery', placement.frame).setOrigin(0, 1),
       baseDepth: Math.max(...SCENERY_BASES[placement.frame].map(({ depth }) => depth)),
       band: 'inside',
     }));
-    this.bases = this.createSceneryBases();
+    this.bases = this.scenery.flatMap(({ zones }) => zones);
 
     this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nUp, W or Space: jump\n1: change view', {
       fontFamily: 'monospace',
@@ -579,17 +761,15 @@ export class MainScene extends Phaser.Scene {
     this.hint.setDepth(DEPTH.standing);
   }
 
-  /** Creates the invisible solid areas that the scenery covers on the top-down floor. */
-  private createSceneryBases(): Phaser.GameObjects.Zone[] {
-    return this.scenery.flatMap(({ frame, x, floorY }) =>
-      SCENERY_BASES[frame].map((base) => {
-        const zone = this.add
-          .zone(x + base.x, floorY - base.depth, base.width, base.depth)
-          .setOrigin(0);
-        this.physics.add.existing(zone, true);
-        return zone;
-      }),
-    );
+  /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
+  private createSceneryBases({ frame, x, floorY }: SceneryPlacement): Phaser.GameObjects.Zone[] {
+    return SCENERY_BASES[frame].map((base) => {
+      const zone = this.add
+        .zone(x + base.x, floorY - base.depth, base.width, base.depth)
+        .setOrigin(0);
+      this.physics.add.existing(zone, true);
+      return zone;
+    });
   }
 
   private createTiles(): void {
@@ -602,11 +782,21 @@ export class MainScene extends Phaser.Scene {
     const tileset = map.addTilesetImage('tileset')!;
     const createLayer = (name: string) =>
       (map.createBlankLayer(name, tileset)! as Phaser.Tilemaps.TilemapLayer).setDepth(DEPTH.tiles);
-    const details = createLayer('details');
-    const ground = createLayer('ground');
-    const platforms = createLayer('platforms');
+    this.details = createLayer('details');
+    this.ground = createLayer('ground');
+    this.platforms = createLayer('platforms');
+  }
 
-    for (const { x, width, top } of GROUND) {
+  /** Builds the side-view ground again, with holes for the pits in the current band. */
+  private buildGround(): void {
+    const { ground, details, platforms } = this;
+    for (const layer of [ground, details, platforms]) {
+      layer.fill(-1);
+    }
+
+    const pits = this.pits.filter(({ band }) => band === 'inside');
+    this.groundAreas = cutPits(pits);
+    for (const { x, width, top } of this.groundAreas) {
       ground.fill(GROUND_TILE, x, top, width, LEVEL_HEIGHT - top);
       for (let column = x; column < x + width; column++) {
         details.putTileAt(GRASS_TILES[(column * 5) % GRASS_TILES.length], column, top - 1);
@@ -615,7 +805,7 @@ export class MainScene extends Phaser.Scene {
     ground.setCollision(GROUND_TILE);
 
     // Rough edges on the sides of pits and steps.
-    for (const { x, width, top } of GROUND) {
+    for (const { x, width, top } of this.groundAreas) {
       for (let row = top; row < LEVEL_HEIGHT; row++) {
         if (x > 0 && !ground.hasTileAt(x - 1, row)) {
           details.putTileAt(LEFT_EDGE_TILE, x - 1, row);
@@ -626,17 +816,19 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    for (const { type, x, y } of PLATFORMS) {
+    const pitPlatforms = pits
+      .filter(({ width }) => width in PIT_PLATFORMS)
+      .map(({ x, width, top }) => {
+        const { type, offset } = PIT_PLATFORMS[width];
+        return { type, x: x + offset, y: top - 1 };
+      });
+    for (const { type, x, y } of [...PLATFORMS, ...pitPlatforms]) {
       platforms.putTilesAt(PLATFORM_TILES[type], x, y);
       // Only the top edge is solid, so the player can jump up through the platform.
       PLATFORM_TILES[type][0].forEach((_, column) => {
         platforms.getTileAt(x + column, y)!.setCollision(false, false, true, false);
       });
     }
-
-    this.details = details;
-    this.ground = ground;
-    this.platforms = platforms;
   }
 
   private createPlayer(): void {
@@ -699,6 +891,7 @@ export class MainScene extends Phaser.Scene {
       .setTexture(player.texture.key.replace('player-', 'outline-'), player.frame.name)
       .setPosition(player.x, player.y)
       .setFlipX(player.flipX)
+      .setScale(player.scale)
       .setDepth(player.depth - 0.0001);
   }
 

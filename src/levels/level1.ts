@@ -5,17 +5,36 @@ export const LEVEL_HEIGHT = 14;
 
 export const PLAYER_START = { x: 3, y: 9 };
 
-/** Solid ground from row `top` to the bottom of the level. Gaps between entries are pits. */
-export const GROUND = [
-  { x: 0, width: 22, top: 11 },
-  { x: 25, width: 12, top: 11 },
+export interface GroundArea {
+  x: number;
+  width: number;
+  top: number;
+}
+
+/** Solid ground from row `top` to the bottom of the level. Pits from the map cut holes in it. */
+export const GROUND: GroundArea[] = [
+  { x: 0, width: 37, top: 11 },
   { x: 37, width: 8, top: 9 },
-  { x: 45, width: 6, top: 11 },
-  { x: 62, width: 16, top: 10 },
-  { x: 82, width: 8, top: 11 },
+  { x: 45, width: 17, top: 11 },
+  { x: 62, width: 18, top: 10 },
+  { x: 80, width: 10, top: 11 },
   { x: 90, width: 4, top: 8 },
   { x: 94, width: 26, top: 11 },
 ];
+
+/** How many pits of each width (in tiles) to scatter over the top-down map. */
+export const PIT_COUNTS = [
+  { width: 3, count: 8 },
+  { width: 4, count: 7 },
+  { width: 6, count: 4 },
+  { width: 8, count: 3 },
+];
+
+/** Platforms that float in the middle of pits that are too wide to jump across. */
+export const PIT_PLATFORMS: Record<number, { type: PlatformType; offset: number }> = {
+  6: { type: 'wide', offset: 1 },
+  8: { type: 'wide', offset: 2 },
+};
 
 /** Tile numbers in tileset.png for each platform type, row by row. */
 export const PLATFORM_TILES = {
@@ -28,13 +47,13 @@ export const PLATFORM_TILES = {
   bridge: [[306, 307, 308]],
 };
 
+export type PlatformType = keyof typeof PLATFORM_TILES;
+
 /** Floating platforms. The player can jump up through them and land on top. */
-export const PLATFORMS: { type: keyof typeof PLATFORM_TILES; x: number; y: number }[] = [
+export const PLATFORMS: { type: PlatformType; x: number; y: number }[] = [
   { type: 'bridge', x: 12, y: 8 },
   { type: 'deep', x: 17, y: 6 },
   { type: 'wide', x: 29, y: 8 },
-  { type: 'wide', x: 53, y: 10 },
-  { type: 'small', x: 59, y: 9 },
   { type: 'bridge', x: 66, y: 7 },
   { type: 'small', x: 71, y: 5 },
   { type: 'wide', x: 100, y: 8 },
