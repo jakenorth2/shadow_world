@@ -20,8 +20,21 @@ Open the address that Vite prints.
 - `npm run build`: check types and build the game into `dist/`
 - `npm run preview`: serve the built game locally
 
+## Publishing
+
+Every push to `master` builds the game and publishes `dist/` to GitHub Pages, through
+`.github/workflows/deploy.yml`. This needs one setting in the repository on GitHub: Settings > Pages >
+Source > GitHub Actions.
+
 ## Layout
 
 - `src/main.ts`: Phaser configuration
 - `src/scenes/`: one file per scene
 - `public/assets/`: images, audio and maps, loaded as `assets/<file>`
+
+## Art credits
+
+The artwork in `public/assets/` was created by Albi Lico
+([itch.io store](https://alb-pixel-store.itch.io/), Instagram: `@alb_pixel`). The artwork has its own
+license, which does not allow redistribution of the files. See
+[`public/assets/LICENSE.txt`](public/assets/LICENSE.txt).
