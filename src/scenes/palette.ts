@@ -12,11 +12,18 @@ export const PIT_COLOR: Color = [0x18, 0x0b, 0x07];
 /** Outlines, the rare bright grass, and the rim of the pits: an orange from the side view's sky. */
 export const BRIGHT_COLOR: Color = [0xda, 0x8b, 0x3d];
 
+/** The specks on the trees, in the colors of the side view. */
+export const SPECK_COLORS: { bright: Color; dark: Color } = {
+  bright: [0x69, 0x38, 0x27],
+  dark: [0x36, 0x19, 0x11],
+};
+
 /** Every color of the scenery in the side view, with the brighter color for the top-down view. */
 export const SCENERY_COLORS: readonly { side: Color; topDown: Color }[] = [
   { side: [0x4e, 0x25, 0x19], topDown: [0x69, 0x38, 0x27] },
   { side: [0x69, 0x38, 0x27], topDown: [0x8e, 0x4c, 0x35] },
   { side: [0x7c, 0x53, 0x3e], topDown: [0xa7, 0x70, 0x54] },
+  { side: SPECK_COLORS.dark, topDown: [0x4e, 0x25, 0x19] },
 ];
 
 /** The color between two colors, for a share from 0 to 1. */

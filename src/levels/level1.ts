@@ -102,6 +102,31 @@ export const SCENERY_FRAMES = {
 export type SceneryName = keyof typeof SCENERY_FRAMES;
 
 /**
+ * A few small marks in the bark of the trees, in pixels from the top left corner of the piece. Each
+ * mark has the form [x, y, width, height].
+ */
+export const TREE_SPECKS: Partial<
+  Record<SceneryName, Record<'bright' | 'dark', [number, number, number, number][]>>
+> = {
+  tree: {
+    bright: [[29, 41, 1, 2]],
+    dark: [[28, 33, 1, 2], [26, 45, 1, 3]],
+  },
+  bigTree: {
+    bright: [[31, 66, 1, 2], [22, 77, 1, 2]],
+    dark: [[26, 62, 2, 1], [29, 79, 1, 3]],
+  },
+  pine: {
+    bright: [[15, 66, 1, 2]],
+    dark: [[14, 60, 1, 2], [13, 75, 1, 3]],
+  },
+  crookedTree: {
+    bright: [[76, 64, 2, 1], [87, 79, 1, 2]],
+    dark: [[42, 28, 3, 1], [63, 54, 1, 2], [83, 71, 1, 3]],
+  },
+};
+
+/**
  * Solid areas on the floor in the top-down view, in pixels. `x` is measured from the left edge of
  * the piece. `depth` is how far the area reaches back from the front of the piece.
  */

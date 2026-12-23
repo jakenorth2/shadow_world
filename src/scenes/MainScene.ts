@@ -10,6 +10,7 @@ import {
   SCENERY_BASES,
   SCENERY_FRAMES,
   SCENERY_OVERHANGS,
+  TREE_SPECKS,
   type SceneryName,
   type GroundArea,
 } from '../levels/level1';
@@ -42,6 +43,7 @@ import {
   GROUND_COLOR,
   PIT_COLOR,
   SCENERY_COLORS,
+  SPECK_COLORS,
   mixColors,
   toCss,
 } from './palette';
@@ -1670,6 +1672,15 @@ export class MainScene extends Phaser.Scene {
     const context = texture.getContext();
     context.drawImage(source, 0, 0);
     drawLogs(context, SCENERY_FRAMES.bonfire.x, SCENERY_FRAMES.bonfire.y);
+    for (const [name, specks] of Object.entries(TREE_SPECKS)) {
+      const area = SCENERY_FRAMES[name as SceneryName];
+      for (const shade of ['bright', 'dark'] as const) {
+        context.fillStyle = toCss(SPECK_COLORS[shade]);
+        for (const [x, y, markWidth, markHeight] of specks[shade]) {
+          context.fillRect(area.x + x, area.y + y, markWidth, markHeight);
+        }
+      }
+    }
 
     const pixels = context.getImageData(0, 0, width, height);
     for (let index = 0; index < pixels.data.length; index += 4) {
