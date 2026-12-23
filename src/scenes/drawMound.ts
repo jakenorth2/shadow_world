@@ -6,9 +6,9 @@ const GRASS_ROOM = 16;
 export const HEIGHT_FROM_ABOVE = 0.6;
 
 type Color = readonly [number, number, number];
-/** Color of the outline, and of all grass that grows on the black top-down ground. */
+/** Color of the outline, and of the rare bright grass on the top-down ground. */
 export const OUTLINE_COLOR: Color = [0xb4, 0x5f, 0x30];
-/** Color of the dirt on the sides of the mounds, and inside the pits. */
+/** Color of the grass, of the dirt on the sides of the mounds, and of the bottom of the pits. */
 export const WALL_COLOR: Color = [0x3a, 0x1e, 0x14];
 const BLACK: Color = [0, 0, 0];
 
@@ -17,7 +17,7 @@ enum Part {
   Top,
   Wall,
   Grass,
-  BrightGrass,
+  Tuft,
 }
 
 export interface MoundShape {
@@ -83,7 +83,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
       const foot = row === 0 ? front : topY + Math.round(length * position);
       for (let y = 0; y < GRASS_ROOM; y++) {
         if (foot - 1 - y >= back && hasGrass(x + row * 5, y)) {
-          set(x, foot - 1 - y, Part.BrightGrass);
+          set(x, foot - 1 - y, Part.Tuft);
         }
       }
     }
@@ -152,7 +152,7 @@ export function drawPlatform(
     for (let y = 0; y < GRASS_ROOM; y++) {
       const isInside = foot - 1 - y >= topY - reach && foot <= topY + reach;
       if (Math.abs(across) < 0.6 && isInside && shape.hasGrass(x, y)) {
-        set(foot - 1 - y, Part.BrightGrass);
+        set(foot - 1 - y, Part.Tuft);
       }
     }
   }
@@ -172,13 +172,13 @@ function paintParts(
     image.data.set([...color.map((value) => value * brightness), alpha * 255], index * 4);
   };
   const isTop = (part: Part | undefined) =>
-    part === Part.Top || part === Part.Grass || part === Part.BrightGrass;
+    part === Part.Top || part === Part.Grass || part === Part.Tuft;
   for (let index = 0; index < parts.length; index++) {
     const part: Part = parts[index];
     if (part === Part.Wall) {
       paint(index, WALL_COLOR, tilt, 1);
-    } else if (part === Part.BrightGrass) {
-      paint(index, OUTLINE_COLOR, tilt, 1);
+    } else if (part === Part.Tuft) {
+      paint(index, WALL_COLOR, tilt, 1);
     } else if (part !== Part.Empty) {
       paint(index, BLACK, 1, 1);
     } else {

@@ -43,6 +43,14 @@ const GRASS_CELL = { width: 64, height: 44 };
 const GRASS_CHANCE = 0.6;
 /** Largest number of tufts next to each other in one patch. */
 const GRASS_PATCH_TUFTS = 1.5;
+/**
+ * Clusters of extra grass: dense in the middle, and thinner the farther they spread out. Grass is
+ * dark brown, except in a few small orange clusters.
+ */
+const GRASS_CLUSTERS = [
+  { isBright: false, count: 16, minTufts: 16, maxTufts: 34, minRadius: 90, maxRadius: 190 },
+  { isBright: true, count: 32, minTufts: 1, maxTufts: 9, minRadius: 25, maxRadius: 100 },
+];
 
 interface Area {
   left: number;
@@ -191,10 +199,29 @@ export function scatterScenery(
   return placements;
 }
 
+export interface GrassTuft {
+  x: number;
+  footY: number;
+  isBright: boolean;
+}
+
 /** Scatters grass tufts over a square map, clear of the pits and mounds. */
-export function scatterGrass(mapSize: number, tileSize: number, terrain: TerrainPlacement[]) {
+export function scatterGrass(
+  mapSize: number,
+  tileSize: number,
+  terrain: TerrainPlacement[],
+): GrassTuft[] {
   const occupied = terrain.map((feature) => coverArea(feature, tileSize));
-  const tufts: { x: number; footY: number }[] = [];
+  const isFree = (left: number, footY: number, width: number) =>
+    occupied.every(
+      (area) =>
+        left + width <= area.left ||
+        left >= area.right ||
+        footY <= area.top ||
+        footY - tileSize >= area.bottom,
+    );
+  const tufts: GrassTuft[] = [];
+
   for (let cellY = 0; cellY + GRASS_CELL.height <= mapSize; cellY += GRASS_CELL.height) {
     for (let cellX = 0; cellX + GRASS_CELL.width <= mapSize; cellX += GRASS_CELL.width) {
       if (Math.random() > GRASS_CHANCE) {
@@ -203,15 +230,31 @@ export function scatterGrass(mapSize: number, tileSize: number, terrain: Terrain
       const count = randomInteger(1, GRASS_PATCH_TUFTS);
       const left = cellX + randomInteger(0, GRASS_CELL.width - count * tileSize);
       const footY = cellY + randomInteger(tileSize, GRASS_CELL.height);
-      const isFree = occupied.every(
-        (area) =>
-          left + count * tileSize <= area.left ||
-          left >= area.right ||
-          footY <= area.top ||
-          footY - tileSize >= area.bottom,
-      );
-      for (let index = 0; isFree && index < count; index++) {
-        tufts.push({ x: left + index * tileSize, footY });
+      if (!isFree(left, footY, count * tileSize)) {
+        continue;
+      }
+      for (let index = 0; index < count; index++) {
+        tufts.push({ x: left + index * tileSize, footY, isBright: false });
+      }
+    }
+  }
+
+  for (const { isBright, count, ...size } of GRASS_CLUSTERS) {
+    for (let cluster = 0; cluster < count; cluster++) {
+      const x = randomInteger(0, mapSize);
+      const y = randomInteger(0, mapSize);
+      const radius = randomInteger(size.minRadius, size.maxRadius);
+      const tuftCount = randomInteger(size.minTufts, size.maxTufts);
+      for (let index = 0; index < tuftCount; index++) {
+        const angle = Math.random() * 2 * Math.PI;
+        const distance = Math.random() * radius;
+        const left = Math.round(x + Math.cos(angle) * distance);
+        const footY = Math.round(y + Math.sin(angle) * distance * OVAL_FLATNESS);
+        const isOnMap =
+          left >= 0 && left + tileSize <= mapSize && footY >= tileSize && footY <= mapSize;
+        if (isOnMap && isFree(left, footY, tileSize)) {
+          tufts.push({ x: left, footY, isBright });
+        }
       }
     }
   }

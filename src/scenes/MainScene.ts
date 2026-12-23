@@ -24,7 +24,7 @@ import {
 } from '../levels/scatter';
 import {
   HEIGHT_FROM_ABOVE,
-  OUTLINE_COLOR as GRASS_COLOR,
+  OUTLINE_COLOR as BRIGHT_GRASS_COLOR,
   WALL_COLOR,
   drawMound,
   drawPlatform,
@@ -116,7 +116,6 @@ const NEAR_SCENERY_GROWTH = 1;
 const DEPTH = {
   background: 0,
   floor: 1,
-  grass: 2,
   pits: 3,
   standing: 10,
   tiles: 20,
@@ -191,8 +190,7 @@ export class MainScene extends Phaser.Scene {
   private mounds: Mound[] = [];
   private floaters: Platform[] = [];
   /** Grass on the top-down floor. A blitter draws many small pictures at once. */
-  private grass!: Phaser.GameObjects.Blitter;
-  private tufts: { bob: Phaser.GameObjects.Bob; footY: number }[] = [];
+  private tufts: { image: Phaser.GameObjects.Image; footY: number }[] = [];
   /** The ground in the side view, with the pits and mounds in the current band. */
   private groundAreas: GroundArea[] = [];
   /** Top edge, on the map, of the band that the side view shows. */
@@ -689,12 +687,17 @@ export class MainScene extends Phaser.Scene {
 
     // The grass spreads out with the floor, so only the part in the window may show on the way.
     const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
-    for (const { bob, footY } of this.tufts) {
-      const y = Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, footY, tilt);
-      bob.y = Math.round(y) - TILE;
-      bob.visible = tilt === 1 || (footY >= this.bandTop && footY <= windowBottom);
+    for (const { image, footY } of this.tufts) {
+      const isInWindow = footY >= this.bandTop && footY <= windowBottom;
+      image.setVisible(tilt === 1 || (tilt > 0 && isInWindow));
+      if (image.visible) {
+        // Grass in front of near scenery stays in front while that scenery leaves.
+        const isNear = tilt < 1 && footY > this.bandTop + NEAR_SCENERY_TOP;
+        image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, footY, tilt));
+        image.setAlpha(tilt);
+        image.setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + footY / 1000);
+      }
     }
-    this.grass.setAlpha(tilt).setVisible(tilt > 0);
 
     for (const { image, x, floorY, sideX, ground, band } of this.scenery) {
       let depth = DEPTH.standing;
@@ -1051,10 +1054,13 @@ export class MainScene extends Phaser.Scene {
     ).map((placement, index) => this.createFloater(placement, `platform-${index}`));
   }
 
-  /** Scatters grass over the top-down floor, in the same color as the grass on the mounds. */
+  /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
   private createGrass(): void {
-    const key = 'bright-grass';
-    if (!this.textures.exists(key)) {
+    const colors = { 'bright-grass': BRIGHT_GRASS_COLOR, 'dark-grass': WALL_COLOR };
+    for (const [key, color] of Object.entries(colors)) {
+      if (this.textures.exists(key)) {
+        continue;
+      }
       const tileset = this.textures.get('tileset').getSourceImage() as HTMLImageElement;
       const texture = this.textures.createCanvas(key, GRASS_TILES.length * TILE, TILE)!;
       const context = texture.getContext();
@@ -1065,16 +1071,16 @@ export class MainScene extends Phaser.Scene {
         texture.add(index, 0, index * TILE, 0, TILE, TILE);
       });
       context.globalCompositeOperation = 'source-in';
-      context.fillStyle = `rgb(${GRASS_COLOR.join(', ')})`;
+      context.fillStyle = `rgb(${color.join(', ')})`;
       context.fillRect(0, 0, texture.width, texture.height);
       texture.refresh();
     }
 
-    this.grass = this.add.blitter(0, 0, key).setDepth(DEPTH.grass);
     this.tufts = scatterGrass(MAP_SIZE, TILE, [...this.pits, ...this.mounds]).map(
-      ({ x, footY }) => {
+      ({ x, footY, isBright }) => {
         const frame = Phaser.Math.Between(0, GRASS_TILES.length - 1);
-        return { bob: this.grass.create(x, footY - TILE, frame), footY };
+        const image = this.add.image(x, footY, isBright ? 'bright-grass' : 'dark-grass', frame);
+        return { image: image.setOrigin(0, 1), footY };
       },
     );
   }
