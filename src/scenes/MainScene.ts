@@ -22,11 +22,19 @@ import {
   type SceneryPlacement,
   type TerrainPlacement,
 } from '../levels/scatter';
-import { OUTLINE_COLOR as GRASS_COLOR, drawMound, measureMound, type MoundShape } from './drawMound';
+import {
+  HEIGHT_FROM_ABOVE,
+  OUTLINE_COLOR as GRASS_COLOR,
+  drawMound,
+  measureMound,
+  type MoundShape,
+} from './drawMound';
 
 const TILE = 16;
 const WALK_SPEED = 110;
 const JUMP_SPEED = 330;
+/** Used by the physics in the side view and by the jump in the top-down view. */
+export const GRAVITY = 900;
 /** Upward speed left when the jump key is released early, which makes a shorter jump. */
 const SHORT_JUMP_SPEED = 120;
 const MAX_FALL_SPEED = 380;
@@ -34,6 +42,10 @@ const MAX_FALL_SPEED = 380;
 const COYOTE_TIME = 80;
 /** A jump pressed this long before landing still counts (milliseconds). */
 const JUMP_BUFFER = 100;
+
+/** How much larger the player looks at the top of a jump in the top-down view. */
+const JUMP_GROWTH = 0.25;
+const JUMP_HEIGHT = JUMP_SPEED ** 2 / (2 * GRAVITY);
 
 const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
@@ -137,6 +149,12 @@ interface SceneryPiece extends SceneryPlacement {
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
   private outline!: Phaser.GameObjects.Image;
+  /** Stands in for the player sprite while the player is above the top-down floor. */
+  private raisedPlayer!: Phaser.GameObjects.Image;
+  /** Height of the feet above the top-down floor, in side-view pixels. */
+  private height = 0;
+  private climbSpeed = 0;
+  private jumpScale = 1;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
   /** Every key that jumps in the side view. */
@@ -219,11 +237,11 @@ export class MainScene extends Phaser.Scene {
     this.startView('side');
   }
 
-  update(time: number): void {
+  update(time: number, delta: number): void {
     if (this.view === 'side') {
       this.updateSideView(time);
     } else if (this.view === 'topDown') {
-      this.updateTopDownView();
+      this.updateTopDownView(time, delta / 1000);
     }
 
     for (const { image, scroll } of this.backgrounds) {
@@ -289,23 +307,73 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private updateTopDownView(): void {
+  private updateTopDownView(time: number, seconds: number): void {
     const x = this.horizontalInput();
     const y = Number(this.isHeld('down')) - Number(this.isHeld('up'));
     const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(WALK_SPEED);
-
     this.player.setVelocity(velocity.x, velocity.y);
-    this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
+
     this.keepOffMounds();
+    const inAir = this.updateTopDownJump(time, seconds);
+    if (inAir) {
+      this.player.play('jump', true);
+    } else {
+      this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
+    }
     this.sortPlayerByFeet();
 
     const { center } = this.player.body;
-    const pit = this.pits.find((candidate) =>
-      this.isInsidePit(candidate, center.x, center.y),
-    );
-    if (pit) {
+    const pit = this.pits.find((candidate) => this.isInsidePit(candidate, center.x, center.y));
+    if (pit && this.height === 0) {
       this.fallIntoPit(pit);
     }
+  }
+
+  /** Moves the player up and down above the top-down floor. Returns whether the player is in the air. */
+  private updateTopDownJump(time: number, seconds: number): boolean {
+    // The other jump keys walk up the map in this view.
+    const { space } = this.cursors;
+    const support = this.moundBelowPlayer()?.shape.wall ?? 0;
+    if (this.height <= support && this.climbSpeed <= 0) {
+      this.lastOnGround = time;
+    }
+    if (Phaser.Input.Keyboard.JustDown(space)) {
+      this.lastJumpPress = time;
+    }
+    if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
+      this.climbSpeed = JUMP_SPEED;
+      this.lastJumpPress = -Infinity;
+      this.lastOnGround = -Infinity;
+    } else if (!space.isDown && this.climbSpeed > SHORT_JUMP_SPEED) {
+      this.climbSpeed = SHORT_JUMP_SPEED;
+    }
+
+    this.climbSpeed = Math.max(this.climbSpeed - GRAVITY * seconds, -MAX_FALL_SPEED);
+    this.height += this.climbSpeed * seconds;
+    const inAir = this.height > support;
+    if (!inAir) {
+      this.height = support;
+      this.climbSpeed = 0;
+    }
+
+    // Follow the size smoothly, because the ground below changes suddenly at the edge of a mound.
+    const size = 1 + (JUMP_GROWTH * Math.min(this.height - support, JUMP_HEIGHT)) / JUMP_HEIGHT;
+    this.jumpScale = Phaser.Math.Linear(this.jumpScale, size, Math.min(1, 15 * seconds));
+    return inAir;
+  }
+
+  /** The mound that the player stands on or is above, if any. */
+  private moundBelowPlayer(): Mound | undefined {
+    const x = this.player.body.position.x + PLAYER_FEET.width / 2;
+    const y = this.player.body.position.y + PLAYER_FEET.height / 2;
+    return this.mounds.find(
+      (mound) => this.height >= mound.shape.wall && this.moundDistance(mound, x, y) < 1,
+    );
+  }
+
+  /** How far up the screen the player appears because of the height above the top-down floor. */
+  private get lift(): number {
+    return this.height * HEIGHT_FROM_ABOVE;
   }
 
   /** Returns -1 for left, 1 for right or 0, and turns the player to face that way. */
@@ -329,25 +397,43 @@ export class MainScene extends Phaser.Scene {
     this.player.body.enable = false;
     this.player.play('idle', true);
 
-    const from = { x: this.player.x, y: this.player.y };
+    const from = { x: this.player.x, y: this.player.y, scale: 1 };
     let to: { x: number; y: number };
+    let height = 0;
     if (target === 'topDown') {
-      // Someone who stands on a platform above a pit steps down next to the pit.
-      const overPit = this.pits.some(
-        ({ x, width, band }) =>
-          band === 'inside' &&
-          from.x > x * TILE - TILE / 2 &&
-          from.x < (x + width) * TILE + TILE / 2,
-      );
-      to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
-      this.sortPlayerByFeet(to.y);
+      const mound = this.raisedGroundBelow(from.x);
+      if (mound) {
+        // Someone who stands on raised ground stays on top of the mound.
+        const reach = mound.shape.width / 2 - PLAYER_FEET.width;
+        to = {
+          x: Phaser.Math.Clamp(from.x, mound.image.x - reach, mound.image.x + reach),
+          y: mound.mapY + PLAYER_FEET.height / 2 - FEET_OFFSET,
+        };
+        height = mound.shape.wall;
+      } else {
+        // Someone who stands on a platform above a pit steps down next to the pit.
+        const overPit = this.pits.some(
+          ({ x, width, band }) =>
+            band === 'inside' &&
+            from.x > x * TILE - TILE / 2 &&
+            from.x < (x + width) * TILE + TILE / 2,
+        );
+        to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
+      }
+      this.sortPlayerByFeet(to.y, mound);
     } else {
       this.selectBand(Math.round(this.cameras.main.scrollY));
       to = this.nearestGroundPosition(from.x);
       const feetY = from.y + FEET_OFFSET;
       this.behindScenery = this.sceneryAt(to.x).some(({ floorY }) => floorY > feetY);
-      this.sortPlayerByFeet(from.y);
+      this.sortPlayerByFeet();
+      // Continue from where the player appears on the screen.
+      from.scale = this.jumpScale;
+      from.y = from.y + FEET_OFFSET - this.lift - FEET_OFFSET * from.scale;
+      this.stopJump();
+      this.player.setPosition(from.x, from.y).setScale(from.scale);
     }
+    const end = { x: to.x, y: to.y - height * HEIGHT_FROM_ABOVE };
 
     this.tweens.addCounter({
       from: 0,
@@ -358,17 +444,37 @@ export class MainScene extends Phaser.Scene {
         const progress = tween.getValue() ?? 0;
         this.applyTilt(target === 'topDown' ? progress : 1 - progress);
         this.player.setPosition(
-          Phaser.Math.Linear(from.x, to.x, progress),
-          Phaser.Math.Linear(from.y, to.y, progress),
+          Phaser.Math.Linear(from.x, end.x, progress),
+          Phaser.Math.Linear(from.y, end.y, progress),
         );
+        this.player.setScale(Phaser.Math.Linear(from.scale, 1, progress));
       },
       onComplete: () => {
         this.applyTilt(target === 'topDown' ? 1 : 0);
+        this.player.setScale(1);
         this.startView(target);
         this.player.body.reset(to.x, to.y);
+        this.height = height;
         this.player.body.enable = true;
       },
     });
+  }
+
+  private stopJump(): void {
+    this.height = 0;
+    this.climbSpeed = 0;
+    this.jumpScale = 1;
+  }
+
+  /** The raised ground that the player stands on or is above in the side view, if any. */
+  private raisedGroundBelow(x: number): Mound | undefined {
+    const feetY = this.player.y + FEET_OFFSET;
+    return this.mounds.find(
+      (mound) =>
+        mound.band === 'inside' &&
+        Math.abs(x - mound.image.x) < (mound.shape.width + PLAYER_BODY.width) / 2 &&
+        feetY < this.bandTop + mound.top * TILE + 2,
+    );
   }
 
   /** Switches the controls and physics to a view once the camera has arrived there. */
@@ -550,6 +656,9 @@ export class MainScene extends Phaser.Scene {
   private keepOffMounds(): void {
     const { body } = this.player;
     for (const mound of this.mounds) {
+      if (this.height >= mound.shape.wall) {
+        continue;
+      }
       const x = body.position.x + body.halfWidth;
       const y = body.position.y + body.halfHeight;
       const distance = this.moundDistance(mound, x, y);
@@ -564,6 +673,7 @@ export class MainScene extends Phaser.Scene {
   /** Lets the player drop into a pit, and then return to the left edge of the map. */
   private fallIntoPit({ image, mapY }: Pit): void {
     this.view = 'falling';
+    this.stopJump();
     this.player.setVelocity(0, 0);
     this.player.body.enable = false;
     this.player.play('jump', true);
@@ -723,8 +833,10 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Draws the player in front of scenery that stands farther away, and behind nearer scenery. */
-  private sortPlayerByFeet(y = this.player.y): void {
-    this.player.setDepth(DEPTH.standing + (y + FEET_OFFSET + 0.5) / 1000);
+  private sortPlayerByFeet(y = this.player.y, mound = this.moundBelowPlayer()): void {
+    // On top of a mound, the player is in front of the whole mound.
+    const feetY = Math.max(y + FEET_OFFSET, mound ? mound.mapY : 0);
+    this.player.setDepth(DEPTH.standing + (feetY + 0.5) / 1000);
   }
 
   private createViewButton(): void {
@@ -1006,7 +1118,13 @@ export class MainScene extends Phaser.Scene {
     this.player.play('idle');
     this.respawn();
 
-    this.outline = this.add.image(0, 0, 'outline-idle', 0);
+    // The outline pictures have one extra row of pixels below the feet.
+    const { frameHeight } = PLAYER_FRAME;
+    this.outline = this.add
+      .image(0, 0, 'outline-idle', 0)
+      .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
+    this.raisedPlayer = this.add.image(0, 0, 'player-idle', 0).setOrigin(0.5, 1).setVisible(false);
+    this.stopJump();
     // Runs after the physics step, so the outline never lags behind the player.
     this.events.on('postupdate', this.updateOutline, this);
     this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
@@ -1039,14 +1157,27 @@ export class MainScene extends Phaser.Scene {
     texture.refresh();
   }
 
-  /** Keeps the outline directly behind the player, in the same pose. */
+  /** Shows the player at the right height, with the outline directly behind in the same pose. */
   private updateOutline(): void {
     const { player } = this;
+    const isRaised = this.view === 'topDown' && (this.height > 0 || this.jumpScale > 1.001);
+    const scale = isRaised ? this.jumpScale : player.scale;
+    // Both pictures grow from the feet, so that the feet stay on the ground.
+    const feetY = player.y + FEET_OFFSET * player.scale - (isRaised ? this.lift : 0);
+
+    player.setVisible(!isRaised);
+    this.raisedPlayer
+      .setVisible(isRaised)
+      .setTexture(player.texture.key, player.frame.name)
+      .setPosition(player.x, feetY)
+      .setFlipX(player.flipX)
+      .setScale(scale)
+      .setDepth(player.depth);
     this.outline
       .setTexture(player.texture.key.replace('player-', 'outline-'), player.frame.name)
-      .setPosition(player.x, player.y)
+      .setPosition(player.x, feetY)
       .setFlipX(player.flipX)
-      .setScale(player.scale)
+      .setScale(scale)
       .setDepth(player.depth - 0.0001);
   }
 

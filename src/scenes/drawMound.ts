@@ -2,8 +2,8 @@
 const MARGIN = 4;
 /** Room above the mound for the grass, in pixels. */
 const GRASS_ROOM = 16;
-/** The wall looks shorter from above: its height there, compared to the side view. */
-const WALL_FROM_ABOVE = 0.6;
+/** Heights look shorter from above: their size there, compared to the side view. */
+export const HEIGHT_FROM_ABOVE = 0.6;
 
 type Color = readonly [number, number, number];
 /** Color of the outline, and of all grass that grows on the black top-down ground. */
@@ -43,7 +43,7 @@ export function measureMound({ width, length, wall }: MoundShape) {
 export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, tilt: number): void {
   const { width: moundWidth, bumps, hasGrass } = shape;
   const { width, height, baseY } = measureMound(shape);
-  const wall = Math.round(shape.wall * (1 - (1 - WALL_FROM_ABOVE) * tilt));
+  const wall = Math.round(shape.wall * (1 - (1 - HEIGHT_FROM_ABOVE) * tilt));
   const length = shape.length * tilt;
   const topY = baseY - wall;
   const parts = new Uint8Array(width * height);

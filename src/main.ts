@@ -1,5 +1,5 @@
 import * as Phaser from 'phaser';
-import { MainScene } from './scenes/MainScene';
+import { GRAVITY, MainScene } from './scenes/MainScene';
 
 export const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -17,7 +17,7 @@ export const game = new Phaser.Game({
   physics: {
     default: 'arcade',
     arcade: {
-      gravity: { x: 0, y: 900 },
+      gravity: { x: 0, y: GRAVITY },
     },
   },
   scene: [MainScene],
