@@ -21,6 +21,11 @@ const COYOTE_TIME = 80;
 /** A jump pressed this long before landing still counts (milliseconds). */
 const JUMP_BUFFER = 100;
 
+const PLAYER_ANIMATIONS = [
+  { key: 'idle', frameRate: 3 },
+  { key: 'walk', frameRate: 12 },
+  { key: 'jump', frameRate: 1 },
+];
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -43,6 +48,8 @@ const LEVEL_PIXEL_WIDTH = LEVEL_WIDTH * TILE;
 const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
 
 const FLOOR_COLOR = 0x000000;
+/** Outline that keeps the black player visible on the black floor. */
+const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
 const VIEW_CHANGE_TIME = 1500;
 /** Where the player's feet end up when the view changes to top-down. */
@@ -55,12 +62,17 @@ const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - Math.min(...GROUND.map(({ top }) => to
 /** Drawing order. Scenery and the top-down player are sorted by where they stand. */
 const DEPTH = { background: 0, floor: 1, standing: 10, tiles: 20, sidePlayer: 30, button: 100 };
 
+type Direction = 'up' | 'down' | 'left' | 'right';
 type View = 'side' | 'changing' | 'topDown';
 
 /** The level, which can be played from the side or, after a camera tilt, from above. */
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
+  private outline!: Phaser.GameObjects.Image;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
+  /** Every key that jumps in the side view. */
+  private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
   private scenery: { image: Phaser.GameObjects.Image; sideY: number; floorY: number }[] = [];
   private hint!: Phaser.GameObjects.Text;
@@ -85,10 +97,10 @@ export class MainScene extends Phaser.Scene {
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
 
-    for (const name of ['idle', 'walk', 'jump']) {
+    for (const { key } of PLAYER_ANIMATIONS) {
       this.load.spritesheet(
-        `player-${name}`,
-        `assets/Player/Sprite Sheet/player_${name}.png`,
+        `player-${key}`,
+        `assets/Player/Sprite Sheet/player_${key}.png`,
         PLAYER_FRAME,
       );
     }
@@ -107,7 +119,7 @@ export class MainScene extends Phaser.Scene {
     this.cameras.main.setBounds(0, 0, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
-    this.cursors = this.input.keyboard!.createCursorKeys();
+    this.createControls();
     this.applyTilt(0);
     this.startView('side');
   }
@@ -124,8 +136,23 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private createControls(): void {
+    const keyboard = this.input.keyboard!;
+    this.cursors = keyboard.createCursorKeys();
+    this.wasd = keyboard.addKeys({ up: 'W', left: 'A', down: 'S', right: 'D' }) as Record<
+      Direction,
+      Phaser.Input.Keyboard.Key
+    >;
+    this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up];
+    keyboard.addKey('ONE').on('down', () => this.changeView());
+  }
+
+  /** Whether the arrow key or the WASD key for a direction is held down. */
+  private isHeld(direction: Direction): boolean {
+    return this.cursors[direction].isDown || this.wasd[direction].isDown;
+  }
+
   private updateSideView(time: number): void {
-    const { up, space } = this.cursors;
     const body = this.player.body;
     const onGround = body.blocked.down;
 
@@ -135,16 +162,16 @@ export class MainScene extends Phaser.Scene {
     if (onGround) {
       this.lastOnGround = time;
     }
-    const upPressed = Phaser.Input.Keyboard.JustDown(up);
-    const spacePressed = Phaser.Input.Keyboard.JustDown(space);
-    if (upPressed || spacePressed) {
+    // Check every key, because JustDown also clears the key press.
+    const jumpPresses = this.jumpKeys.filter((key) => Phaser.Input.Keyboard.JustDown(key));
+    if (jumpPresses.length > 0) {
       this.lastJumpPress = time;
     }
     if (time - this.lastJumpPress <= JUMP_BUFFER && time - this.lastOnGround <= COYOTE_TIME) {
       this.player.setVelocityY(-JUMP_SPEED);
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
-    } else if (!up.isDown && !space.isDown && body.velocity.y < -SHORT_JUMP_SPEED) {
+    } else if (!this.jumpKeys.some((key) => key.isDown) && body.velocity.y < -SHORT_JUMP_SPEED) {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
     }
 
@@ -161,7 +188,7 @@ export class MainScene extends Phaser.Scene {
 
   private updateTopDownView(): void {
     const x = this.horizontalInput();
-    const y = Number(this.cursors.down.isDown) - Number(this.cursors.up.isDown);
+    const y = Number(this.isHeld('down')) - Number(this.isHeld('up'));
     const velocity = new Phaser.Math.Vector2(x, y).normalize().scale(WALK_SPEED);
 
     this.player.setVelocity(velocity.x, velocity.y);
@@ -171,7 +198,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Returns -1 for left, 1 for right or 0, and turns the player to face that way. */
   private horizontalInput(): number {
-    const direction = Number(this.cursors.right.isDown) - Number(this.cursors.left.isDown);
+    const direction = Number(this.isHeld('right')) - Number(this.isHeld('left'));
     // The artwork faces left, so mirror it when the player moves right.
     if (direction !== 0) {
       this.player.setFlipX(direction > 0);
@@ -226,8 +253,7 @@ export class MainScene extends Phaser.Scene {
     this.lastOnGround = -Infinity;
     this.lastJumpPress = -Infinity;
     // Forget a jump key that was pressed while the camera was moving.
-    this.cursors.up.reset();
-    this.cursors.space.reset();
+    this.jumpKeys.forEach((key) => key.reset());
 
     this.groundCollider.active = isSide;
     this.player.body.setAllowGravity(isSide);
@@ -236,7 +262,7 @@ export class MainScene extends Phaser.Scene {
     if (isSide) {
       this.player.setDepth(DEPTH.sidePlayer);
     }
-    this.viewButton.setText(isSide ? 'Top-down view' : 'Side view');
+    this.viewButton.setText(isSide ? 'Top-down view (1)' : 'Side view (1)');
   }
 
   /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
@@ -272,6 +298,7 @@ export class MainScene extends Phaser.Scene {
       image.setDepth(DEPTH.standing + y / 1000);
     }
     this.hint.setAlpha(1 - tilt);
+    this.outline.setAlpha(tilt);
   }
 
   /** The ground areas, plus strips that close the pits between them. */
@@ -346,7 +373,7 @@ export class MainScene extends Phaser.Scene {
       floorY,
     }));
 
-    this.hint = this.add.text(16, 16, 'Arrow keys: walk\nUp or Space: jump', {
+    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nUp, W or Space: jump\n1: change view', {
       fontFamily: 'monospace',
       fontSize: '10px',
       color: '#3b1c12',
@@ -403,12 +430,8 @@ export class MainScene extends Phaser.Scene {
 
   private createPlayer(): void {
     if (!this.anims.exists('idle')) {
-      const animations = [
-        { key: 'idle', frameRate: 3 },
-        { key: 'walk', frameRate: 12 },
-        { key: 'jump', frameRate: 1 },
-      ];
-      for (const { key, frameRate } of animations) {
+      for (const { key, frameRate } of PLAYER_ANIMATIONS) {
+        this.createOutlineTexture(key);
         this.anims.create({
           key,
           frames: this.anims.generateFrameNumbers(`player-${key}`),
@@ -426,6 +449,48 @@ export class MainScene extends Phaser.Scene {
     this.player.setFlipX(true);
     this.player.play('idle');
     this.respawn();
+
+    this.outline = this.add.image(0, 0, 'outline-idle', 0);
+    // Runs after the physics step, so the outline never lags behind the player.
+    this.events.on('postupdate', this.updateOutline, this);
+    this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
+  }
+
+  /** Draws a copy of each animation frame, grown by one pixel and filled with the outline color. */
+  private createOutlineTexture(key: string): void {
+    const { frameWidth, frameHeight } = PLAYER_FRAME;
+    const source = this.textures.get(`player-${key}`).getSourceImage() as HTMLImageElement;
+    const frameCount = source.width / frameWidth;
+    // One pixel of space on every side, because the feet touch the edge of the original frame.
+    const width = frameWidth + 2;
+    const height = frameHeight + 2;
+
+    const texture = this.textures.createCanvas(`outline-${key}`, frameCount * width, height)!;
+    const context = texture.getContext();
+    for (let index = 0; index < frameCount; index++) {
+      for (const [x, y] of [[0, 1], [2, 1], [1, 0], [1, 2]]) {
+        context.drawImage(
+          source,
+          index * frameWidth, 0, frameWidth, frameHeight,
+          index * width + x, y, frameWidth, frameHeight,
+        );
+      }
+      texture.add(index, 0, index * width, 0, width, height);
+    }
+    context.globalCompositeOperation = 'source-in';
+    context.fillStyle = OUTLINE_COLOR;
+    context.fillRect(0, 0, texture.width, texture.height);
+    texture.refresh();
+  }
+
+  /** Keeps the outline directly behind the player, in the same pose. */
+  private updateOutline(): void {
+    const { player } = this;
+    this.outline
+      .setTexture(player.texture.key.replace('player-', 'outline-'), player.frame.name)
+      .setPosition(player.x, player.y)
+      .setFlipX(player.flipX)
+      .setDepth(player.depth - 0.0001);
   }
 
   private respawn(): void {
