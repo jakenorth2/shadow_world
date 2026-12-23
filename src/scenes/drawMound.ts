@@ -1,6 +1,6 @@
 import { BoardMark } from './createBoards';
 import { DIRT_BRIGHTNESS } from './dirtTexture';
-import { BRIGHT_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
+import { BRIGHT_COLOR, BRIGHT_GRASS_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
 import { SHADOW_ALPHA, crumble } from './shadows';
 
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
@@ -33,6 +33,8 @@ enum Part {
   Empty,
   Top,
   Wall,
+  /** Bright mark on the wall. */
+  Speck,
   Grass,
   Tuft,
   /** The ground between the crumbs at the bottom of the wall. */
@@ -62,6 +64,11 @@ export interface MoundShape {
   hasGrass: (x: number, y: number) => boolean;
   /** For each 16-pixel clump along the front edge of the top, whether the grass is missing. */
   frontGaps: boolean[];
+  /**
+   * Bright marks on the wall, one pixel wide. `position` is how far down the wall the mark starts,
+   * from 0 at the top to 1 at the ground.
+   */
+  wallSpecks: { x: number; position: number; height: number }[];
   /** Clumps of dirt around the foot of the wall. `offset` is the distance in front of the wall. */
   footDirt: { x: number; offset: number; radius: number }[];
   /** Left edge of the grass clumps around the foot of the wall. */
@@ -165,6 +172,15 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
         if (tuftFoot - 1 - y >= back && hasGrass(x + row * 5, y)) {
           set(x, tuftFoot - 1 - y, Part.Tuft);
         }
+      }
+    }
+  }
+
+  for (const { x, position, height: markHeight } of shape.wallSpecks) {
+    const markY = topY + reachAt(x) + Math.round(wall * position);
+    for (let y = markY; y < markY + markHeight; y++) {
+      if (parts[y * width + x + SIDE_ROOM] === Part.Wall) {
+        set(x, y, Part.Speck);
       }
     }
   }
@@ -392,6 +408,8 @@ function paintParts(
     const roughness = dirtTexture ? 1 - (1 - DIRT_BRIGHTNESS[dirtTexture[index]]) * WALL_ROUGHNESS : 1;
     if (part === Part.Wall) {
       paint(index, DIRT_COLOR, tilt * roughness, 1);
+    } else if (part === Part.Speck) {
+      paint(index, BRIGHT_GRASS_COLOR, tilt, 1);
     } else if (part === Part.FootGrass || part === Part.Tuft) {
       paint(index, DIRT_COLOR, tilt, 1);
     } else if (part === Part.LooseDirt) {

@@ -39,6 +39,7 @@ import {
 } from './drawMound';
 import {
   BRIGHT_COLOR,
+  BRIGHT_GRASS_COLOR,
   DIRT_COLOR,
   GROUND_COLOR,
   PIT_COLOR,
@@ -150,6 +151,8 @@ const REVEAL_SPEED = 150;
 const REVEAL_MARGIN = 8;
 /** Widest gap that the player can jump across to a higher platform, in pixels. */
 const PLATFORM_REACH = 60;
+/** Distance between two bright specks on the wall of a mound, on average, in pixels. */
+const WALL_SPECK_SPACING = 40;
 /** Clumps of dirt and grass around the foot of a mound, for each tile of its width. */
 const FOOT_DIRT_PER_TILE = 5;
 const FOOT_GRASS_PER_TILE = 0.7;
@@ -1398,7 +1401,7 @@ export class MainScene extends Phaser.Scene {
 
   /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
   private createGrass(): void {
-    const colors = { 'bright-grass': BRIGHT_COLOR, 'dark-grass': DIRT_COLOR };
+    const colors = { 'bright-grass': BRIGHT_GRASS_COLOR, 'dark-grass': DIRT_COLOR };
     for (const [key, color] of Object.entries(colors)) {
       if (this.textures.exists(key)) {
         continue;
@@ -1454,6 +1457,13 @@ export class MainScene extends Phaser.Scene {
         frontGaps[column] = true;
       }
     }
+    // Every speck has its own stretch of the wall, so the specks are spread out but not in a row.
+    const speckCount = Math.round((width * TILE) / WALL_SPECK_SPACING);
+    const wallSpecks = Array.from({ length: speckCount }, (_, index) => ({
+      x: Math.floor(((index + Phaser.Math.FloatBetween(0.1, 0.9)) / speckCount) * width * TILE),
+      position: Phaser.Math.FloatBetween(0.12, 0.6),
+      height: Phaser.Math.Between(2, 3),
+    }));
     // Most of the clumps are close to the wall, and the ones farther away are smaller.
     const footDirt = Array.from({ length: width * FOOT_DIRT_PER_TILE }, () => {
       const distance = Math.random() ** 1.5;
@@ -1496,6 +1506,7 @@ export class MainScene extends Phaser.Scene {
       frontGaps,
       footDirt,
       footGrass,
+      wallSpecks,
       dirtTexture: createDirtTexture(size.width, size.height),
       footShade: createFootShade(sizes.width),
       bumps,
