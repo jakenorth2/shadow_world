@@ -96,9 +96,10 @@ const FEET_OFFSET = PLAYER_FRAME.frameHeight / 2;
 const TOP_DOWN_FEET_Y = LEVEL_PIXEL_HEIGHT / 2 + FEET_OFFSET;
 /** How far the ground slides down: enough to push the ground off the screen. */
 const GROUND_SLIDE = LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE;
-/** How far scenery below the window slides down: more than the tallest piece. */
-const NEAR_SCENERY_SLIDE =
-  Math.max(...Object.values(SCENERY_FRAMES).map(({ height }) => height)) + TILE;
+/** Scenery that stands lower than this in the window leaves the side view: the bottom third. */
+const NEAR_SCENERY_TOP = (LEVEL_PIXEL_HEIGHT * 2) / 3;
+/** How much that scenery grows on the way out, as if it comes towards the camera: 1 is double size. */
+const NEAR_SCENERY_GROWTH = 1;
 
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
 const DEPTH = {
@@ -145,7 +146,8 @@ interface SceneryPiece extends SceneryPlacement {
 
 /**
  * The world is a square map seen from above. The side view shows one band of the map, as high as
- * the screen, with everything in the band standing on the ground of the level.
+ * the screen, with everything in the band standing on the ground of the level. Only the scenery in
+ * the bottom third of the band is left out, because that scenery is too close to the camera.
  */
 export class MainScene extends Phaser.Scene {
   private player!: Phaser.Types.Physics.Arcade.SpriteWithDynamicBody;
@@ -515,20 +517,20 @@ export class MainScene extends Phaser.Scene {
   private selectBand(top: number): void {
     this.bandTop = top;
     this.cameras.main.setBounds(0, top, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
-    const findBand = (y: number): Band => {
+    const findBand = (y: number, height: number): Band => {
       if (y < top) {
         return 'above';
       }
-      return y > top + LEVEL_PIXEL_HEIGHT ? 'below' : 'inside';
+      return y > top + height ? 'below' : 'inside';
     };
 
     for (const feature of [...this.pits, ...this.mounds]) {
-      feature.band = findBand(feature.mapY);
+      feature.band = findBand(feature.mapY, LEVEL_PIXEL_HEIGHT);
     }
     this.buildGround();
 
     for (const piece of this.scenery) {
-      piece.band = findBand(piece.floorY);
+      piece.band = findBand(piece.floorY, NEAR_SCENERY_TOP);
       Object.assign(piece, findSideSpot(piece.frame, piece.x, this.groundAreas, TILE));
     }
   }
@@ -589,18 +591,29 @@ export class MainScene extends Phaser.Scene {
 
     for (const { image, x, floorY, sideX, ground, band } of this.scenery) {
       let depth = DEPTH.standing;
+      let scale = 1;
       if (band === 'inside') {
         const sideY = this.bandTop + ground * TILE;
         image.x = Math.round(Phaser.Math.Linear(sideX, x, tilt));
         image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
       } else {
-        // Scenery below the window leaves through the bottom. Scenery above is out of sight.
-        const nearSlide = band === 'below' ? NEAR_SCENERY_SLIDE * (1 - tilt) : 0;
-        image.setPosition(x, Math.round(floorY + nearSlide));
+        // Near scenery leaves through the bottom. Scenery above the window is out of sight.
+        const progress = band === 'below' ? 1 - tilt : 0;
+        scale = 1 + NEAR_SCENERY_GROWTH * progress;
+        // Grow evenly to the left and the right.
+        const growth = image.width * (scale - 1);
+        // The top leaves the window right at the end, so the growth stays in sight for long.
+        const slide =
+          Math.max(windowBottom - floorY, 0) + image.height * (1 + NEAR_SCENERY_GROWTH) + 2;
+        image.setPosition(
+          Math.round(x - growth / 2),
+          Math.round(floorY + slide * progress),
+        );
         if (band === 'below' && tilt < 1) {
           depth = DEPTH.nearScenery;
         }
       }
+      image.setScale(scale);
       image.setVisible(band === 'inside' || tilt > 0);
       image.setDepth(depth + floorY / 1000);
     }
@@ -837,7 +850,10 @@ export class MainScene extends Phaser.Scene {
   private sortPlayerByFeet(y = this.player.y, mound = this.moundBelowPlayer()): void {
     // On top of a mound, the player is in front of the whole mound.
     const feetY = Math.max(y + FEET_OFFSET, mound ? mound.mapY : 0);
-    this.player.setDepth(DEPTH.standing + (feetY + 0.5) / 1000);
+    // While the camera moves, near scenery is drawn in front of the ground. A player who stands
+    // that near moves along, to stay in front of the scenery that is farther away.
+    const isNear = this.view === 'changing' && feetY > this.bandTop + NEAR_SCENERY_TOP;
+    this.player.setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + (feetY + 0.5) / 1000);
   }
 
   private createViewButton(): void {
