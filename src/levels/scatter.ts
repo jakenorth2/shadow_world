@@ -1,4 +1,5 @@
 import {
+  FIXED_SCENERY,
   GROUND_ROW,
   LEVEL_WIDTH,
   MOUND_COUNTS,
@@ -167,10 +168,16 @@ export function scatterScenery(
   tileSize: number,
   terrain: TerrainPlacement[],
 ): SceneryPlacement[] {
-  const placements: SceneryPlacement[] = [];
-  const occupied = terrain.map((feature) => coverArea(feature, tileSize));
+  const placements: SceneryPlacement[] = [...FIXED_SCENERY];
+  const occupied = [
+    ...terrain.map((feature) => coverArea(feature, tileSize)),
+    ...FIXED_SCENERY.map(({ frame, x, floorY }) => {
+      const { width, height } = SCENERY_FRAMES[frame];
+      return { left: x, right: x + width, top: floorY - height, bottom: floorY };
+    }),
+  ];
   // Place the widest pieces first, while there is still plenty of room.
-  const names = (Object.keys(SCENERY_COUNTS) as SceneryName[]).sort(
+  const names = (Object.keys(SCENERY_COUNTS) as (keyof typeof SCENERY_COUNTS)[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
   );
 

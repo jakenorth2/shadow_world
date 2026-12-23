@@ -95,6 +95,8 @@ export const SCENERY_FRAMES = {
   graves: { x: 176, y: 315, width: 48, height: 37 },
   signpost: { x: 231, y: 293, width: 36, height: 59 },
   arch: { x: 67, y: 356, width: 59, height: 60 },
+  // Not in the artwork: the game draws the logs of the bonfire into this empty area.
+  bonfire: { x: 372, y: 20, width: 36, height: 17 },
 };
 
 export type SceneryName = keyof typeof SCENERY_FRAMES;
@@ -114,6 +116,7 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   fence: [{ x: 2, width: 58, depth: 4 }],
   cart: [{ x: 0, width: 76, depth: 12 }],
   graves: [{ x: 3, width: 42, depth: 8 }],
+  bonfire: [{ x: 1, width: 34, depth: 9 }],
   // Buildings. The house is as shallow as the trees. The arch has two pillars with a passage between them.
   house: [{ x: 3, width: 154, depth: 10 }],
   arch: [
@@ -137,8 +140,16 @@ export const SCENERY_OVERHANGS: Partial<
   ],
 };
 
-/** How many of each piece to scatter over the top-down map. */
-export const SCENERY_COUNTS: Record<SceneryName, number> = {
+/**
+ * Pieces with a fixed place on the top-down map, in pixels. The bonfire burns in the flat area next
+ * to the start, in the part of the map that the side view shows first.
+ */
+export const FIXED_SCENERY: { frame: SceneryName; x: number; floorY: number }[] = [
+  { frame: 'bonfire', x: 84, floorY: 953 },
+];
+
+/** How many of the other pieces to scatter over the top-down map. */
+export const SCENERY_COUNTS: Record<Exclude<SceneryName, 'bonfire'>, number> = {
   tree: 22,
   pine: 22,
   bigTree: 14,

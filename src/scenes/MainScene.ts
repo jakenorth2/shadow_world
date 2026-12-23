@@ -44,6 +44,7 @@ import {
   mixColors,
   toCss,
 } from './palette';
+import { Fire, drawLogs } from './bonfire';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
@@ -182,6 +183,7 @@ const DEPTH = {
   background: 0,
   floor: 1,
   shadows: 2,
+  groundLight: 2.5,
   // The pits cover the shadows, because there is no ground for a shadow to fall on.
   pits: 3,
   standing: 10,
@@ -267,6 +269,7 @@ export class MainScene extends Phaser.Scene {
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
   private scenery: SceneryPiece[] = [];
+  private fire!: Fire;
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
@@ -920,6 +923,10 @@ export class MainScene extends Phaser.Scene {
       }
       image.setVisible(tilt > 0);
     }
+    for (const { image, band } of this.mounds) {
+      // In the side view, the picture adds the heaps of dirt to the raised ground.
+      image.setVisible(tilt > 0 || band === 'inside');
+    }
     for (const { image, band } of this.pits) {
       // The oval opens up from a flat line at the top edge of the ground.
       image.setScale(1, band === 'inside' ? tilt : 1);
@@ -993,13 +1000,17 @@ export class MainScene extends Phaser.Scene {
         .setScale(scale, scale * tilt)
         .setAlpha(tilt)
         .setVisible(tilt > 0);
-      // The dirt rises from the ground line, right in front of the piece.
+      // The dirt rises from the ground line, right in front of the piece. Only the round stones of
+      // the bonfire stay in front of the dirt.
       footing
         .setPosition(image.x + (image.width * scale) / 2, image.y)
         .setScale(scale, scale * tilt)
         .setAlpha(tilt)
-        .setDepth(image.depth + 0.0002)
+        .setDepth(image.depth + (frame === 'bonfire' ? -0.0003 : 0.0002))
         .setVisible(tilt > 0);
+      if (frame === 'bonfire') {
+        this.fire.follow(image, tilt);
+      }
     }
     this.hint.y = this.bandTop + TILE;
     this.hint.setAlpha(1 - tilt);
@@ -1622,6 +1633,7 @@ export class MainScene extends Phaser.Scene {
     const texture = this.textures.createCanvas(key, width, height)!;
     const context = texture.getContext();
     context.drawImage(source, 0, 0);
+    drawLogs(context, SCENERY_FRAMES.bonfire.x, SCENERY_FRAMES.bonfire.y);
 
     const pixels = context.getImageData(0, 0, width, height);
     for (let index = 0; index < pixels.data.length; index += 4) {
@@ -1673,6 +1685,7 @@ export class MainScene extends Phaser.Scene {
       band: 'inside',
     }));
     this.bases = this.scenery.flatMap(({ zones }) => zones);
+    this.fire = new Fire(this, DEPTH.groundLight);
 
     this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nLeft or right twice: dash, from above also up or down\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
       fontFamily: 'monospace',

@@ -207,12 +207,12 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     }
   }
 
-  // Heaps of dirt against the wall, from back to front.
+  // Heaps of dirt against the wall, from back to front. The heaps are the same in both views.
   const heaps = shape.heaps
     .map((heap) => ({ ...heap, foot: baseY + reachAt(heap.x) + heap.offset * tilt }))
     .sort((a, b) => a.foot - b.foot);
   for (const heap of heaps) {
-    const radius = Math.round(heap.radius * tilt);
+    const { radius } = heap;
     for (let dx = -radius; dx <= radius; dx++) {
       const x = heap.x + dx;
       if (x < -SIDE_ROOM || x >= moundWidth + SIDE_ROOM) {
@@ -221,10 +221,10 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
       const across = dx / (radius + 1);
       const slope = heapSlope(across, heap.peak);
       const unevenness = Math.round(crumble(x, heap.x) * 1.4);
-      const top = Math.round(heap.foot - heap.height * tilt * slope) + unevenness;
+      const top = Math.round(heap.foot - heap.height * slope) + unevenness;
       const foot = Math.round(heap.foot + radius * 0.3 * Math.sqrt(1 - across * across));
       for (let y = top; y < Math.min(foot, height); y++) {
-        const isGap = crumble(x, foot - y) < 0.8 * (1 - (foot - y) / 5);
+        const isGap = crumble(x, foot - y) < 0.8 * tilt * (1 - (foot - y) / 5);
         if (!isGap) {
           set(x, y, Part.Wall);
         } else if (parts[y * width + x + SIDE_ROOM] !== Part.Empty) {
