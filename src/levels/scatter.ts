@@ -1,5 +1,7 @@
 import {
-  GROUND,
+  GROUND_ROW,
+  LEVEL_WIDTH,
+  MOUND_COUNTS,
   PIT_COUNTS,
   SCENERY_BASES,
   SCENERY_COUNTS,
@@ -10,20 +12,18 @@ import {
 
 /** Space to keep between two pieces, in pixels. */
 const GAP = 10;
-/** Farthest a piece may slide sideways to find solid ground in the side view, in pixels. */
-const MAX_SIDE_SLIDE = 48;
-const MAX_ATTEMPTS = 200;
-/** Height of the oval pits on the top-down map, compared to their width. */
-export const PIT_FLATNESS = 0.5;
-/** Tiles at the left edge of the level that stay free of pits, because the player starts there. */
-const SAFE_START = 8;
-/** Solid tiles to keep between a pit and a step, so that the player has room to jump. */
-const PIT_TO_STEP = 3;
-/** Solid tiles to keep between two pits that can be in the side view together. */
-const PIT_TO_PIT = 5;
+const MAX_ATTEMPTS = 1000;
+/** Depth of the oval pits and mounds on the top-down map, compared to their width. */
+export const OVAL_FLATNESS = 0.5;
+/** Tiles at both ends of the level that stay flat. The player starts at the left end. */
+const FLAT_START = 8;
+const FLAT_END = 3;
+/** Flat tiles between two pits or mounds that can be in the side view together. */
+const FLAT_BETWEEN = 5;
 
-export interface PitPlacement extends GroundArea {
-  /** Middle of the pit on the top-down map, in pixels. The other values are in tiles. */
+/** A pit or a mound. All values are in tiles, except `mapY`. */
+export interface TerrainPlacement extends GroundArea {
+  /** Middle of the oval on the top-down map, in pixels. */
   mapY: number;
 }
 
@@ -42,69 +42,70 @@ export interface SceneryPlacement {
   floorY: number;
 }
 
-/** Scatters a few pits over a square map. `bandHeight` is the height of the side view. */
-export function scatterPits(mapSize: number, bandHeight: number, tileSize: number): PitPlacement[] {
-  const pits: PitPlacement[] = [];
-  // Place the widest pits first, while there is still plenty of room.
-  for (const { width, count } of [...PIT_COUNTS].sort((a, b) => b.width - a.width)) {
-    const spots = GROUND.flatMap((area) => {
-      const first = Math.max(SAFE_START, area.x + PIT_TO_STEP);
-      const last = area.x + area.width - PIT_TO_STEP - width;
-      return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => ({
-        x: first + index,
-        top: area.top,
-      }));
-    });
-    const halfHeight = (width * tileSize * PIT_FLATNESS) / 2;
-
+/** Scatters pits and mounds over a square map. `bandHeight` is the height of the side view. */
+export function scatterTerrain(mapSize: number, bandHeight: number, tileSize: number) {
+  const pits: TerrainPlacement[] = [];
+  const mounds: TerrainPlacement[] = [];
+  const kinds = [
+    ...PIT_COUNTS.map((kind) => ({ ...kind, rows: 0, list: pits })),
+    ...MOUND_COUNTS.map((kind) => ({ ...kind, list: mounds })),
+  ];
+  // Place the widest ones first, while there is still plenty of room.
+  for (const { width, rows, count, list } of kinds.sort((a, b) => b.width - a.width)) {
+    const halfDepth = (width * tileSize * OVAL_FLATNESS) / 2;
     for (let placed = 0; placed < count; placed++) {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        const { x, top } = spots[randomInteger(0, spots.length - 1)];
-        const mapY = randomInteger(halfHeight + GAP, mapSize - halfHeight - GAP);
-        const hasRoom = pits.every(
+        const x = randomInteger(FLAT_START, LEVEL_WIDTH - FLAT_END - width);
+        const mapY = randomInteger(
+          halfDepth + (rows + 1) * tileSize + GAP,
+          mapSize - halfDepth - GAP,
+        );
+        const hasRoom = [...pits, ...mounds].every(
           (other) =>
             Math.abs(other.mapY - mapY) > bandHeight ||
-            x >= other.x + other.width + PIT_TO_PIT ||
-            other.x >= x + width + PIT_TO_PIT,
+            x >= other.x + other.width + FLAT_BETWEEN ||
+            other.x >= x + width + FLAT_BETWEEN,
         );
         if (hasRoom) {
-          pits.push({ x, width, top, mapY });
+          list.push({ x, width, top: GROUND_ROW - rows, mapY });
           break;
         }
       }
     }
   }
-  return pits;
+  return { pits, mounds };
 }
 
-/** The ground of the level with holes for the given pits. */
-export function cutPits(pits: PitPlacement[]): GroundArea[] {
-  return GROUND.flatMap(({ x, width, top }) => {
-    const areas: GroundArea[] = [];
-    let start = x;
-    const holes = pits.filter((pit) => pit.x >= x && pit.x < x + width).sort((a, b) => a.x - b.x);
-    for (const hole of holes) {
-      areas.push({ x: start, width: hole.x - start, top });
-      start = hole.x + hole.width;
+/** The ground in the side view from left to right, with the given pits and mounds. */
+export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]): GroundArea[] {
+  const areas: GroundArea[] = [];
+  let start = 0;
+  for (const feature of [...pits, ...mounds].sort((a, b) => a.x - b.x)) {
+    areas.push({ x: start, width: feature.x - start, top: GROUND_ROW });
+    if (feature.top < GROUND_ROW) {
+      areas.push({ x: feature.x, width: feature.width, top: feature.top });
     }
-    areas.push({ x: start, width: x + width - start, top });
-    return areas;
-  });
+    start = feature.x + feature.width;
+  }
+  areas.push({ x: start, width: LEVEL_WIDTH - start, top: GROUND_ROW });
+  return areas;
 }
 
-/** Scatters the scenery over a square map, clear of the pits. */
+/** Scatters the scenery over a square map, clear of the pits and mounds. */
 export function scatterScenery(
   mapSize: number,
   tileSize: number,
-  pits: PitPlacement[],
+  terrain: TerrainPlacement[],
 ): SceneryPlacement[] {
   const placements: SceneryPlacement[] = [];
-  const occupied: Area[] = pits.map(({ x, width, mapY }) => {
-    const halfHeight = (width * tileSize * PIT_FLATNESS) / 2;
+  const occupied: Area[] = terrain.map(({ x, width, top, mapY }) => {
+    const halfHeight = (width * tileSize * OVAL_FLATNESS) / 2;
+    // A mound also covers some of the map behind it.
+    const height = (GROUND_ROW - top) * tileSize;
     return {
       left: x * tileSize,
       right: (x + width) * tileSize,
-      top: mapY - halfHeight,
+      top: mapY - halfHeight - height,
       bottom: mapY + halfHeight,
     };
   });
@@ -119,7 +120,6 @@ export function scatterScenery(
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const x = randomInteger(0, mapSize - width);
         const floorY = randomInteger(height + GAP, mapSize - GAP);
-        const side = findSideSpot(frame, x, GROUND, tileSize);
         const area = { left: x, right: x + width, top: floorY - height, bottom: floorY };
         const hasRoom = occupied.every(
           (other) =>
@@ -128,7 +128,7 @@ export function scatterScenery(
             area.bottom + GAP <= other.top ||
             other.bottom + GAP <= area.top,
         );
-        if (Math.abs(side.sideX - x) <= MAX_SIDE_SLIDE && hasRoom) {
+        if (hasRoom) {
           placements.push({ frame, x, floorY });
           occupied.push(area);
           break;
@@ -166,8 +166,8 @@ export function findSideSpot(
       best = { sideX, ground: area.top };
     }
   }
-  // If the pits leave no stretch that is wide enough, let the piece reach over a pit.
-  return best.sideX === Infinity ? findSideSpot(frame, x, GROUND, tileSize) : best;
+  // If no stretch is wide enough, let the piece reach over a pit.
+  return best.sideX === Infinity ? { sideX: x, ground: GROUND_ROW } : best;
 }
 
 function randomInteger(min: number, max: number): number {

@@ -5,21 +5,21 @@ export const LEVEL_HEIGHT = 14;
 
 export const PLAYER_START = { x: 3, y: 9 };
 
+/** A stretch of ground in the side view, in tiles. `top` is the first solid row. */
 export interface GroundArea {
   x: number;
   width: number;
   top: number;
 }
 
-/** Solid ground from row `top` to the bottom of the level. Pits from the map cut holes in it. */
-export const GROUND: GroundArea[] = [
-  { x: 0, width: 37, top: 11 },
-  { x: 37, width: 8, top: 9 },
-  { x: 45, width: 17, top: 11 },
-  { x: 62, width: 18, top: 10 },
-  { x: 80, width: 10, top: 11 },
-  { x: 90, width: 4, top: 8 },
-  { x: 94, width: 26, top: 11 },
+/** The ground is solid from this row to the bottom of the level. */
+export const GROUND_ROW = 11;
+
+/** How many raised areas of each width and height (in tiles) to scatter over the map. */
+export const MOUND_COUNTS = [
+  { width: 4, rows: 3, count: 4 },
+  { width: 8, rows: 2, count: 4 },
+  { width: 12, rows: 1, count: 2 },
 ];
 
 /** How many pits of each width (in tiles) to scatter over the top-down map. */
@@ -54,8 +54,8 @@ export const PLATFORMS: { type: PlatformType; x: number; y: number }[] = [
   { type: 'bridge', x: 12, y: 8 },
   { type: 'deep', x: 17, y: 6 },
   { type: 'wide', x: 29, y: 8 },
-  { type: 'bridge', x: 66, y: 7 },
-  { type: 'small', x: 71, y: 5 },
+  { type: 'bridge', x: 66, y: 8 },
+  { type: 'small', x: 71, y: 6 },
   { type: 'wide', x: 100, y: 8 },
   { type: 'deep', x: 106, y: 6 },
 ];
