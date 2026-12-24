@@ -188,23 +188,28 @@ export class Fire {
     }
   }
 
-  /** Moves the fire along with the logs. The light only falls on the ground when seen from above. */
+  /**
+   * Moves the fire along with the logs, and fades the fire with the logs. The light only falls on the
+   * ground when seen from above.
+   */
   follow(logs: Phaser.GameObjects.Image, tilt: number): void {
     const x = logs.x + (logs.width * logs.scaleX) / 2;
     this.flame
       .setPosition(x, logs.y - FLAME_FOOT * logs.scaleY)
       .setScale(logs.scaleX)
       .setDepth(logs.depth - 0.0001)
+      .setAlpha(logs.alpha)
       .setVisible(logs.visible);
     this.halo
       .setPosition(x, logs.y - 18 * logs.scaleY)
       .setScale(logs.scaleX)
       .setDepth(logs.depth - 0.0002)
+      .setAlpha(logs.alpha)
       .setVisible(logs.visible);
     this.groundLight
       .setPosition(x, logs.y - 3)
       .setScale(logs.scaleX, logs.scaleY * tilt)
-      .setAlpha(tilt)
+      .setAlpha(Math.min(logs.alpha, tilt))
       .setVisible(logs.visible && tilt > 0);
   }
 }
