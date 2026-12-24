@@ -65,6 +65,7 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
+import { PhoneZoom } from './phoneZoom';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
 const TILE = 16;
@@ -400,6 +401,7 @@ export class MainScene extends Phaser.Scene {
   /** Pixels of the textures that were checked for overlap, by texture key. */
   private pixels = new Map<string, ImageData>();
   private hint!: Phaser.GameObjects.Text;
+  private phoneZoom!: PhoneZoom;
   private floor!: Phaser.GameObjects.Graphics;
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
@@ -479,6 +481,7 @@ export class MainScene extends Phaser.Scene {
 
     this.cameras.main.startFollow(this.player, true, 0.15, 0.15);
 
+    this.phoneZoom = new PhoneZoom(this.scale);
     this.createControls();
     this.applyTilt(0);
     this.startView('side');
@@ -498,6 +501,17 @@ export class MainScene extends Phaser.Scene {
     for (const { image, scroll } of this.backgrounds) {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
     }
+    this.updatePhoneZoom(delta / 1000);
+  }
+
+  /** Keeps the player in the window on a phone, and the texts at the edges of the window. */
+  private updatePhoneZoom(delta: number): void {
+    const { scrollX, scrollY } = this.cameras.main;
+    this.phoneZoom.follow(this.player.x - scrollX, this.player.y - scrollY, delta);
+    const { x, y, bottom, centerX } = this.phoneZoom.view;
+    this.hint.y = Math.round(this.cameras.main.getBounds().y + y) + TILE;
+    this.notice.setPosition(Math.round(centerX), Math.round(y) + 14);
+    this.debugText.setPosition(Math.round(x) + 8, Math.round(bottom) - 8);
   }
 
   private createControls(): void {
@@ -1266,7 +1280,6 @@ export class MainScene extends Phaser.Scene {
         this.fire.follow(image, tilt);
       }
     }
-    this.hint.y = cameraTop + TILE;
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
   }
