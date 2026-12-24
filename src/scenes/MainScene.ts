@@ -35,6 +35,9 @@ import { GamepadKeys } from '../input/gamepadKeys';
 import { TouchControls } from '../input/touchControls';
 import {
   OVAL_FLATNESS,
+  findBases,
+  flipPart,
+  flipScenery,
   layGround,
   scatterFenceRows,
   scatterGrass,
@@ -144,6 +147,8 @@ const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
 /** In the top-down view only the feet collide, so the player can stand close behind things. */
 const PLAYER_FEET = { x: 28, y: 43, width: 8, height: 5 };
+/** How far the shadows of the scenery lie to the right, away from the light, in pixels. */
+const SHADOW_SHIFT = 3;
 /** How high the player can jump under an arch before the head hits the top of the arch, in pixels. */
 const ARCH_HEADROOM = ARCH_TOP.bottom - PLAYER_BODY.height;
 /** Height that takes the player over an arch from above: just out of reach of a single jump. */
@@ -1253,7 +1258,7 @@ export class MainScene extends Phaser.Scene {
   /** Gives a piece of scenery some dirt below, if the piece stands over a pit in the side view. */
   private updateHangingDirt(piece: SceneryPiece, pits: Pit[]): void {
     const { frame, x: left, floorY } = piece;
-    const contacts = this.findContacts(frame);
+    const contacts = this.findContacts(frame).map((contact) => flipPart(piece, contact));
     const isOverPit =
       piece.band === 'inside' &&
       pits.some((pit) =>
@@ -1495,7 +1500,11 @@ export class MainScene extends Phaser.Scene {
       image.setVisible(band === 'inside' || tilt > 0);
       image.setDepth(depth + floorY / 1000);
       shadow
-        .setPosition(image.x + (image.width * scale) / 2, image.y)
+        // A mirrored shadow would lie on the side of the light.
+        .setPosition(
+          image.x + (image.width / 2 + (piece.isFlipped ? 2 * SHADOW_SHIFT : 0)) * scale,
+          image.y,
+        )
         .setScale(scale, scale * tilt)
         .setAlpha(Math.min(alpha, tilt))
         .setVisible(tilt > 0);
@@ -1782,7 +1791,11 @@ export class MainScene extends Phaser.Scene {
           const playerX = player.flipX ? frameWidth - 1 - (x - left) : x - left;
           if (
             this.isPixelVisible(player.frame, playerX, y - top) &&
-            this.isPixelVisible(image.frame, x - image.x, y - imageTop)
+            this.isPixelVisible(
+              image.frame,
+              image.flipX ? image.width - 1 - (x - image.x) : x - image.x,
+              y - imageTop,
+            )
           ) {
             return true;
           }
@@ -2018,11 +2031,11 @@ export class MainScene extends Phaser.Scene {
           top: mapY - (width * TILE * OVAL_FLATNESS) / 2,
           bottom: mapY + (width * TILE * OVAL_FLATNESS) / 2,
         })),
-        ...this.scenery.map(({ frame, x, floorY, baseDepth }) => ({
-          left: x + Math.min(...SCENERY_BASES[frame].map((base) => base.x)),
-          right: x + Math.max(...SCENERY_BASES[frame].map((base) => base.x + base.width)),
-          top: floorY - baseDepth,
-          bottom: floorY,
+        ...this.scenery.map((piece) => ({
+          left: piece.x + Math.min(...findBases(piece).map((base) => base.x)),
+          right: piece.x + Math.max(...findBases(piece).map((base) => base.x + base.width)),
+          top: piece.floorY - piece.baseDepth,
+          bottom: piece.floorY,
         })),
       ],
       covered: [...this.mounds, ...this.scenery].map(coverPicture),
@@ -2322,7 +2335,10 @@ export class MainScene extends Phaser.Scene {
     }
     if (!this.debugMap) {
       const terrain = [...this.pits, ...this.mounds, ...this.floaters];
-      const placements = scatterScenery(MAP_SIZE, TILE, terrain);
+      const placements = flipScenery(
+        scatterScenery(MAP_SIZE, TILE, terrain),
+        `${this.seed}/flips`,
+      );
       this.scenery = placements.map((placement) => this.createSceneryPiece(placement));
       seedRandom(`${this.seed}/fences`);
       for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements)) {
@@ -2348,7 +2364,7 @@ export class MainScene extends Phaser.Scene {
         [
           ...SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
             // Wider than the base, and a little to the right, away from the light.
-            x: x + width / 2 + 3,
+            x: x + width / 2 + SHADOW_SHIFT,
             y: 2 - depth / 2,
             width: width * 1.15 + 14,
             height: depth + 11,
@@ -2362,19 +2378,23 @@ export class MainScene extends Phaser.Scene {
       band: 'inside',
     };
     if (piece.frame === 'arch') {
-      const { x, width, depth } = ARCH_TOP;
+      const { x, width, depth } = flipPart(piece, ARCH_TOP);
       piece.archTop = this.createSolidZone(piece.x + x, piece.floorY - depth, width, depth);
       piece.zones.push(piece.archTop);
     }
     if (piece.frame === 'bonfire') {
       piece.fire = new Fire(this, DEPTH.groundLight);
     }
+    for (const image of [piece.image, piece.shadow, piece.footing]) {
+      image.setFlipX(piece.isFlipped ?? false);
+    }
     return piece;
   }
 
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
-  private createSceneryBases({ frame, x, floorY }: SceneryPlacement): Phaser.GameObjects.Zone[] {
-    return SCENERY_BASES[frame].map((base) =>
+  private createSceneryBases(placement: SceneryPlacement): Phaser.GameObjects.Zone[] {
+    const { x, floorY } = placement;
+    return findBases(placement).map((base) =>
       this.createSolidZone(x + base.x, floorY - base.depth, base.width, base.depth),
     );
   }
@@ -2871,7 +2891,7 @@ export class MainScene extends Phaser.Scene {
       return (
         isInTheWay &&
         HIDING_SCENERY.includes(piece.frame) &&
-        SCENERY_BASES[piece.frame].some(
+        findBases(piece).some(
           (base) => x > piece.x + base.x && x < piece.x + base.x + base.width,
         )
       );

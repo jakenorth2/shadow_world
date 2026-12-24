@@ -3,12 +3,13 @@ import {
   GROUND_ROW,
   LEVEL_WIDTH,
   PLATFORM_TILES,
+  SCENERY_BASES,
   SCENERY_FRAMES,
   type GroundArea,
   type PlatformType,
   type SceneryName,
 } from './level1';
-import { random, randomInteger } from './random';
+import { createRandom, random, randomInteger } from './random';
 import { FIXED_SCENERY, WORLD } from './worlds';
 
 /** Space to keep between two pieces, in pixels. */
@@ -65,6 +66,21 @@ export interface SceneryPlacement {
   x: number;
   /** Where the piece stands on the top-down map. */
   floorY: number;
+  /** Whether the piece is mirrored, so that it faces the other way. */
+  isFlipped?: boolean;
+}
+
+/** Mirrors the part of a piece of scenery from `x` on, in pixels, if the piece is flipped. */
+export function flipPart<Part extends { x: number; width: number }>(
+  { frame, isFlipped }: Pick<SceneryPlacement, 'frame' | 'isFlipped'>,
+  part: Part,
+): Part {
+  return isFlipped ? { ...part, x: SCENERY_FRAMES[frame].width - part.x - part.width } : part;
+}
+
+/** The solid areas of a piece of scenery, measured from the left edge of the piece. */
+export function findBases(piece: Pick<SceneryPlacement, 'frame' | 'isFlipped'>) {
+  return SCENERY_BASES[piece.frame].map((base) => flipPart(piece, base));
 }
 
 /** Scatters pits and mounds over a square map. `laneHeight` is the height of a lane. */
@@ -196,6 +212,27 @@ export function scatterScenery(
     }
   }
   return placements;
+}
+
+/**
+ * Mirrors about half of the pieces of every kind, so that pieces of the same kind face both ways. The
+ * fixed pieces stay as they are.
+ */
+export function flipScenery(scenery: SceneryPlacement[], seed: string): SceneryPlacement[] {
+  const random = createRandom(seed);
+  const flipped = new Set<SceneryPlacement>();
+  for (const frame of new Set(scenery.map((piece) => piece.frame))) {
+    const pieces = scenery.filter(
+      (piece) => piece.frame === frame && !FIXED_SCENERY.includes(piece),
+    );
+    // An odd number has one more on a random side, and a single piece faces a random way.
+    const count = Math.floor(pieces.length / 2 + random());
+    for (let index = 0; index < count; index++) {
+      const [piece] = pieces.splice(Math.floor(random() * pieces.length), 1);
+      flipped.add(piece);
+    }
+  }
+  return scenery.map((piece) => (flipped.has(piece) ? { ...piece, isFlipped: true } : piece));
 }
 
 /**

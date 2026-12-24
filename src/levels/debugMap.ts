@@ -2,13 +2,13 @@ import {
   GROUND_ROW,
   LEVEL_WIDTH,
   PLATFORM_TILES,
-  SCENERY_BASES,
   SCENERY_FRAMES,
   type PlatformType,
   type SceneryName,
 } from './level1';
 import {
   OVAL_FLATNESS,
+  findBases,
   type PlatformPlacement,
   type SceneryPlacement,
   type TerrainPlacement,
@@ -201,8 +201,8 @@ export function hasRoomFor(item: DebugItem, others: DebugItem[], sizes: MapSizes
     };
   };
   type Area = ReturnType<typeof coverGround>;
-  const coverBases = ({ frame, x, floorY }: SceneryPlacement): Area[] =>
-    SCENERY_BASES[frame].map((base) => ({
+  const coverBases = ({ frame, isFlipped, x, floorY }: SceneryPlacement): Area[] =>
+    findBases({ frame, isFlipped }).map((base) => ({
       left: x + base.x,
       right: x + base.x + base.width,
       top: floorY - base.depth,
