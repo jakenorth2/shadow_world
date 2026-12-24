@@ -52,7 +52,7 @@ lanes and a few facts.
 | Action | Keyboard | Phone or tablet | Controller, such as the Backbone |
 | --- | --- | --- | --- |
 | Walk | Arrow keys or WASD | Bottom left | Left stick or D-pad |
-| Jump, and again in the air | Space, in the side view also up | Bottom right, outer half | A (cross) |
+| Jump, and up to twice more in the air | Space, in the side view also up | Bottom right, outer half | A (cross) |
 | Dash | Tap a direction twice | Tap a direction twice | B (circle), or tap a direction twice |
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |

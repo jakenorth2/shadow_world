@@ -115,8 +115,10 @@ const JUMP_BUFFER = 100;
 /** How much larger the player looks at the top of a jump in the top-down view. */
 const JUMP_GROWTH = 0.25;
 const JUMP_HEIGHT = JUMP_SPEED ** 2 / (2 * GRAVITY);
-/** The second jump in the air is as strong as the first. */
-const DOUBLE_JUMP_HEIGHT = 2 * JUMP_HEIGHT;
+/** How often the player can jump again in the air: twice makes a triple jump. */
+const AIR_JUMPS = 2;
+/** Every jump in the air is as strong as the first. */
+const FULL_JUMP_HEIGHT = (1 + AIR_JUMPS) * JUMP_HEIGHT;
 /**
  * Scenery up to this height can be jumped over in the top-down view. Taller pieces would need the
  * very top of a jump, which leaves no time to get across.
@@ -193,10 +195,10 @@ const PLATFORM_SEE_THROUGH = 0.5;
 const PLATFORM_FADE_TIME = 200;
 /**
  * Upward speed at which the high platforms start to appear during a jump. The speed is just above
- * zero, so that the platforms are visible at the top of the jump, in time for a double jump.
+ * zero, so that the platforms are visible at the top of the jump, in time for the next jump.
  */
 const REVEAL_SPEED = 150;
-/** How far above a platform a double jump has to reach before the platform appears, in pixels. */
+/** How far above a platform the jumps have to reach before the platform appears, in pixels. */
 const REVEAL_MARGIN = 8;
 /** Widest gap that the player can jump across to a higher platform, in pixels. */
 const PLATFORM_REACH = 60;
@@ -289,21 +291,21 @@ const HINTS = {
     'Arrows or WASD: walk',
     'Shift: sprint',
     'Left or right twice: dash, from above also up or down',
-    'Up, W or Space: jump, again in the air: double jump',
+    'Up, W or Space: jump, up to twice more in the air',
     'Q: change view',
   ],
   gamepad: [
     'Left stick or D-pad: walk',
     'X or a trigger: sprint',
     'B: dash',
-    'A: jump, again in the air: double jump',
+    'A: jump, up to twice more in the air',
     'Y: change view',
   ],
   touch: [
     'Touch the bottom left: walk, twice: dash',
     'Above that: change view',
     'Bottom right, inner half: run',
-    'Bottom right, outer half: jump, again: double jump',
+    'Bottom right, outer half: jump, up to 3 times',
   ],
 };
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
@@ -413,7 +415,7 @@ export class MainScene extends Phaser.Scene {
   private climbSpeed = 0;
   /** The mound or platform that the player stands on, or stood on before the current jump. */
   private standingOn?: Mound | Platform;
-  /** Platforms up to this height appear, because a double jump in the current jump reaches them. */
+  /** Platforms up to this height appear, because the jumps that are left reach them. */
   private revealedHeight = 0;
   private jumpScale = 1;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -510,8 +512,8 @@ export class MainScene extends Phaser.Scene {
   /** Whether the player can still dash once in the air. */
   private canAirDash = true;
   private lastTap: { direction?: Direction; time: number } = { time: -Infinity };
-  /** Whether the player can still jump once more in the air. */
-  private canDoubleJump = true;
+  /** How often the player can still jump in the air before landing. */
+  private airJumps = AIR_JUMPS;
 
   constructor() {
     super('MainScene');
@@ -768,7 +770,7 @@ export class MainScene extends Phaser.Scene {
 
     if (onGround) {
       this.lastOnGround = time;
-      this.canDoubleJump = true;
+      this.airJumps = AIR_JUMPS;
     }
     // Check every key, because JustDown also clears the key press.
     const jumpPresses = this.jumpKeys.filter((key) => Phaser.Input.Keyboard.JustDown(key));
@@ -780,13 +782,17 @@ export class MainScene extends Phaser.Scene {
       this.stopDash();
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
-    } else if (jumpPresses.length > 0 && this.canDoubleJump) {
+    } else if (jumpPresses.length > 0 && this.airJumps > 0) {
       this.player.setVelocityY(-JUMP_SPEED);
       this.stopDash();
       this.lastJumpPress = -Infinity;
-      this.canDoubleJump = false;
+      this.airJumps--;
     } else if (!this.jumpKeys.some((key) => key.isDown) && body.velocity.y < -SHORT_JUMP_SPEED) {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
+    }
+    if (body.y <= this.bandTop && body.velocity.y < 0) {
+      // A triple jump would leave the window, so the head stops at the top edge.
+      this.player.setVelocityY(0);
     }
 
     if (!onGround || body.velocity.y < 0 || this.dash) {
@@ -916,7 +922,7 @@ export class MainScene extends Phaser.Scene {
       this.lastOnGround = time;
       this.standingOn = ledge;
       this.revealedHeight = 0;
-      this.canDoubleJump = true;
+      this.airJumps = AIR_JUMPS;
     }
     // Check every key, because JustDown also clears the key press.
     const isJumpPressed =
@@ -929,11 +935,11 @@ export class MainScene extends Phaser.Scene {
       this.stopDash();
       this.lastJumpPress = -Infinity;
       this.lastOnGround = -Infinity;
-    } else if (isJumpPressed && this.canDoubleJump) {
+    } else if (isJumpPressed && this.airJumps > 0) {
       this.climbSpeed = JUMP_SPEED;
       this.stopDash();
       this.lastJumpPress = -Infinity;
-      this.canDoubleJump = false;
+      this.airJumps--;
     } else if (!jumpKeys.some((key) => key.isDown) && this.climbSpeed > SHORT_JUMP_SPEED) {
       this.climbSpeed = SHORT_JUMP_SPEED;
     }
@@ -954,12 +960,13 @@ export class MainScene extends Phaser.Scene {
     }
 
     // Follow the size smoothly, because the ground below changes suddenly at the edge of a mound.
-    if (inAir && this.canDoubleJump && this.climbSpeed < REVEAL_SPEED) {
+    if (inAir && this.airJumps > 0 && this.climbSpeed < REVEAL_SPEED) {
+      const reach = this.airJumps * JUMP_HEIGHT;
       const peak = this.height + Math.max(this.climbSpeed, 0) ** 2 / (2 * GRAVITY);
-      this.revealedHeight = Math.max(this.revealedHeight, peak + JUMP_HEIGHT - REVEAL_MARGIN);
+      this.revealedHeight = Math.max(this.revealedHeight, peak + reach - REVEAL_MARGIN);
     }
 
-    const rise = Math.min(this.height - support, DOUBLE_JUMP_HEIGHT);
+    const rise = Math.min(this.height - support, FULL_JUMP_HEIGHT);
     const size = 1 + (JUMP_GROWTH * rise) / JUMP_HEIGHT;
     this.jumpScale = Phaser.Math.Linear(this.jumpScale, size, Math.min(1, 15 * seconds));
     return inAir;
@@ -1514,7 +1521,7 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Whether the player can reach a platform with one jump, or with a double jump at this moment. */
+  /** Whether the player can reach a platform with one jump, or with the jumps that are left in the air. */
   private isWithinReach(platform: Platform): boolean {
     // A platform with the friend on top stays visible, so that the friend does not float in the air.
     if (platform === this.friendLedge || this.elevationOf(platform) <= this.revealedHeight) {
@@ -2546,7 +2553,7 @@ export class MainScene extends Phaser.Scene {
     const isOverPit = !ledge && this.pits.some((pit) => this.isInsidePit(pit, x, y));
     const target = this.view === 'topDown' && !isOverPit ? 1 : 0;
     const step = this.game.loop.delta / PLATFORM_FADE_TIME;
-    const rise = (this.height - this.elevationOf(ledge)) / DOUBLE_JUMP_HEIGHT;
+    const rise = (this.height - this.elevationOf(ledge)) / FULL_JUMP_HEIGHT;
     playerShadow
       .setPosition(
         player.x,
@@ -2957,7 +2964,7 @@ export class MainScene extends Phaser.Scene {
     const support = this.elevationOf(ledge);
 
     // From above.
-    const rise = Phaser.Math.Clamp(height - support, 0, DOUBLE_JUMP_HEIGHT);
+    const rise = Phaser.Math.Clamp(height - support, 0, FULL_JUMP_HEIGHT);
     const fall = Phaser.Math.Clamp(1 + height / FRIEND_FALL_DEPTH, 0, 1);
     const topDownScale = state.size * fall * (1 + (JUMP_GROWTH * rise) / JUMP_HEIGHT);
     const topDownY = feetY - Math.max(height, 0) * HEIGHT_FROM_ABOVE;
@@ -3060,7 +3067,7 @@ export class MainScene extends Phaser.Scene {
         x,
         Phaser.Math.Linear(sideY, feetY - 1 - support * HEIGHT_FROM_ABOVE, tilt),
       )
-      .setScale(1 - (0.4 * rise) / DOUBLE_JUMP_HEIGHT)
+      .setScale(1 - (0.4 * rise) / FULL_JUMP_HEIGHT)
       .setAlpha(tilt * alpha)
       .setDepth(ledge ? depth - 0.0002 : DEPTH.shadows);
   }
