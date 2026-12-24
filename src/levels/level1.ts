@@ -197,6 +197,16 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
 };
 
 /**
+ * Fences that can stand in a row, with the distance from one fence to the next, in pixels. The rails
+ * of two wooden fences meet, and two stone fences share a pillar.
+ */
+export const FENCE_SPACING: Partial<Record<SceneryName, number>> = {
+  fence: 58,
+  stoneFence: 48,
+  brokenFence: 61,
+};
+
+/**
  * The top of the arch in the top-down view: solid, with room to walk below. In pixels: `bottom` and
  * `top` are heights above the ground, `x` and `width` are the opening between the pillars, and
  * `depth` is how far the top reaches back from the front of the arch.

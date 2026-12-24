@@ -1,4 +1,5 @@
 import {
+  FENCE_SPACING,
   GROUND_ROW,
   LEVEL_WIDTH,
   PLATFORM_TILES,
@@ -13,6 +14,9 @@ import { FIXED_SCENERY, WORLD } from './worlds';
 /** Space to keep between two pieces, in pixels. */
 const GAP = 10;
 const MAX_ATTEMPTS = 1000;
+/** Share of the fences that become a row, and the largest number of fences in a row. */
+const FENCE_ROW_CHANCE = 0.2;
+const FENCE_ROW_LENGTH = 3;
 /** Depth of the oval pits and mounds on the top-down map, compared to their width. */
 export const OVAL_FLATNESS = 0.5;
 /** Tiles at both ends of the level that stay flat. The player starts at the left end. */
@@ -169,10 +173,7 @@ export function scatterScenery(
   const placements: SceneryPlacement[] = [...FIXED_SCENERY];
   const occupied = [
     ...terrain.map((feature) => coverArea(feature, tileSize)),
-    ...FIXED_SCENERY.map(({ frame, x, floorY }) => {
-      const { width, height } = SCENERY_FRAMES[frame];
-      return { left: x, right: x + width, top: floorY - height, bottom: floorY };
-    }),
+    ...FIXED_SCENERY.map(coverPicture),
   ];
   // Place the widest pieces first, while there is still plenty of room.
   const names = (Object.keys(WORLD.sceneryCounts) as SceneryName[]).sort(
@@ -185,15 +186,8 @@ export function scatterScenery(
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const x = randomInteger(0, mapSize - width);
         const floorY = randomInteger(height + GAP, mapSize - GAP);
-        const area = { left: x, right: x + width, top: floorY - height, bottom: floorY };
-        const hasRoom = occupied.every(
-          (other) =>
-            area.right + GAP <= other.left ||
-            other.right + GAP <= area.left ||
-            area.bottom + GAP <= other.top ||
-            other.bottom + GAP <= area.top,
-        );
-        if (hasRoom) {
+        const area = coverPicture({ frame, x, floorY });
+        if (hasGap(area, occupied)) {
           placements.push({ frame, x, floorY });
           occupied.push(area);
           break;
@@ -202,6 +196,43 @@ export function scatterScenery(
     }
   }
   return placements;
+}
+
+/**
+ * Turns a few of the fences into a row of two or three. Returns only the new fences, so that everything
+ * else stays in place.
+ */
+export function scatterFenceRows(
+  mapSize: number,
+  tileSize: number,
+  terrain: TerrainPlacement[],
+  scenery: SceneryPlacement[],
+): SceneryPlacement[] {
+  const added: SceneryPlacement[] = [];
+  const terrainAreas = terrain.map((feature) => coverArea(feature, tileSize));
+  for (const first of scenery) {
+    const spacing = FENCE_SPACING[first.frame];
+    if (!spacing || random() >= FENCE_ROW_CHANCE) {
+      continue;
+    }
+    const length = randomInteger(2, FENCE_ROW_LENGTH);
+    const others = [...scenery, ...added].filter((piece) => piece !== first);
+    const occupied = [...terrainAreas, ...others.map(coverPicture)];
+    const row = [first];
+    // Go on at the other end of the row where something is in the way.
+    for (const step of random() < 0.5 ? [spacing, -spacing] : [-spacing, spacing]) {
+      for (let x = first.x + step; row.length < length; x += step) {
+        const next = { ...first, x };
+        const area = coverPicture(next);
+        if (area.left < 0 || area.right > mapSize || !hasGap(area, occupied)) {
+          break;
+        }
+        row.push(next);
+      }
+    }
+    added.push(...row.slice(1));
+  }
+  return added;
 }
 
 export interface GrassTuft {
@@ -264,6 +295,23 @@ export function scatterGrass(
     }
   }
   return tufts;
+}
+
+/** Whether an area keeps its distance from all the others. */
+function hasGap(area: Area, others: Area[]): boolean {
+  return others.every(
+    (other) =>
+      area.right + GAP <= other.left ||
+      other.right + GAP <= area.left ||
+      area.bottom + GAP <= other.top ||
+      other.bottom + GAP <= area.top,
+  );
+}
+
+/** The part of the top-down map that the picture of a piece of scenery covers, in pixels. */
+function coverPicture({ frame, x, floorY }: SceneryPlacement): Area {
+  const { width, height } = SCENERY_FRAMES[frame];
+  return { left: x, right: x + width, top: floorY - height, bottom: floorY };
 }
 
 /** The part of the top-down map that a pit, a mound or a platform covers, in pixels. */

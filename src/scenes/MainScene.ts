@@ -36,6 +36,7 @@ import { TouchControls } from '../input/touchControls';
 import {
   OVAL_FLATNESS,
   layGround,
+  scatterFenceRows,
   scatterGrass,
   scatterPlatforms,
   scatterScenery,
@@ -2292,9 +2293,12 @@ export class MainScene extends Phaser.Scene {
     }
     if (!this.debugMap) {
       const terrain = [...this.pits, ...this.mounds, ...this.floaters];
-      this.scenery = scatterScenery(MAP_SIZE, TILE, terrain).map((placement) =>
-        this.createSceneryPiece(placement),
-      );
+      const placements = scatterScenery(MAP_SIZE, TILE, terrain);
+      this.scenery = placements.map((placement) => this.createSceneryPiece(placement));
+      seedRandom(`${this.seed}/fences`);
+      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements)) {
+        this.scenery.push(this.createSceneryPiece(placement));
+      }
     }
     this.bases = this.scenery.flatMap(({ zones }) => zones);
 
