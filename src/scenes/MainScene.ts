@@ -16,7 +16,6 @@ import {
   type GroundArea,
 } from '../levels/level1';
 import {
-  DEBUG_SCENERY,
   addDebugItem,
   createDebugItem,
   debugItemKey,
@@ -2240,13 +2239,9 @@ export class MainScene extends Phaser.Scene {
   private createSceneryTexture(key: string, share: number): void {
     const source = this.textures.get('scenery').getSourceImage() as HTMLImageElement;
     // Only the pieces of this world, so that the other worlds do not change the size of the picture.
-    // A debug map also needs the pieces in its menu.
     const names = [
-      ...new Set([
-        ...FIXED_SCENERY.map(({ frame }) => frame),
-        ...(Object.keys(WORLD.sceneryCounts) as SceneryName[]),
-        ...(this.debugMap ? DEBUG_SCENERY : []),
-      ]),
+      ...FIXED_SCENERY.map(({ frame }) => frame),
+      ...(Object.keys(WORLD.sceneryCounts) as SceneryName[]),
     ];
     const areas = names.map((name) => SCENERY_FRAMES[name]);
     const width = Math.max(...areas.map((area) => area.x + area.width));

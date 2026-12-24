@@ -64,8 +64,6 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
   { title: 'Platform: wide', options: platformOptions('wide') },
   { title: 'Platform: small', options: platformOptions('small') },
   { title: 'Platform: thick', options: platformOptions('deep') },
-  { title: 'Platform: log', options: platformOptions('log') },
-  { title: 'Platform: walkway', options: platformOptions('walkway') },
   {
     title: 'Trees',
     options: sceneryOptions({
@@ -86,39 +84,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       bonfire: 'bonfire',
     }),
   },
-  {
-    title: 'Swamp: wood',
-    options: sceneryOptions({
-      hangingTree: 'hanging tree',
-      stump: 'stump',
-      hollowStump: 'hollow stump',
-      fallenBranch: 'branch',
-    }),
-  },
-  {
-    title: 'Swamp: objects',
-    options: sceneryOptions({
-      mushrooms: 'mushrooms',
-      thorns: 'thorns',
-      waterWheel: 'water wheel',
-      brokenFence: 'broken fence',
-      spikes: 'spikes',
-    }),
-  },
-  {
-    title: 'Swamp: bones',
-    options: sceneryOptions({
-      skeleton: 'skeleton',
-      ribs: 'ribs',
-      clawBones: 'claw',
-      beastSkull: 'skull',
-    }),
-  },
 ];
-/** Every piece of scenery in the menu, whichever world the piece comes from. */
-export const DEBUG_SCENERY: SceneryName[] = DEBUG_MENU.flatMap(({ options }) =>
-  options.flatMap(({ type }) => ('scenery' in type ? [type.scenery] : [])),
-);
 /** The kind of an item is the title and the label from the menu. */
 const ITEM_TYPES = new Map<string, ItemType>(
   DEBUG_MENU.flatMap(({ title, options }) =>
