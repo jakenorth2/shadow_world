@@ -17,6 +17,7 @@ import {
 } from '../levels/level1';
 import { readMapSeed } from '../levels/mapSeed';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
+import { GamepadKeys } from '../input/gamepadKeys';
 import {
   OVAL_FLATNESS,
   findSideSpot,
@@ -215,6 +216,24 @@ const NOTICES: Partial<Record<ConnectionStatus, string>> = {
 
 /** Color of the lines in debug mode: a cyan that nothing else in the game has. */
 const DEBUG_COLOR = 0x00ffff;
+
+/** Explanation of the controls at the start of the level. */
+const HINTS = {
+  keyboard: [
+    'Arrows or WASD: walk',
+    'Shift: sprint',
+    'Left or right twice: dash, from above also up or down',
+    'Up, W or Space: jump, again in the air: double jump',
+    '1: change view',
+  ],
+  gamepad: [
+    'Left stick or D-pad: walk',
+    'X or a trigger: sprint',
+    'B: dash',
+    'A: jump, again in the air: double jump',
+    'Y: change view',
+  ],
+};
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
 const DEPTH = {
   background: 0,
@@ -306,6 +325,7 @@ export class MainScene extends Phaser.Scene {
   private jumpScale = 1;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
+  private gamepad!: GamepadKeys;
   /** Every key that jumps in the side view. */
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
@@ -441,6 +461,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    this.updateGamepad();
     // The legs keep up with the speed.
     this.player.anims.timeScale = this.moveSpeed / WALK_SPEED;
     if (this.view === 'side') {
@@ -461,22 +482,39 @@ export class MainScene extends Phaser.Scene {
       Direction,
       Phaser.Input.Keyboard.Key
     >;
-    this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up];
+    this.gamepad = new GamepadKeys(keyboard);
+    const { jump, changeView } = this.gamepad.keys;
+    // Up on the stick does not jump, because that is easy to do by accident.
+    this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
+    changeView.on('down', () => this.changeView());
     keyboard.addKey('ONE').on('down', () => this.changeView());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
   }
 
-  /** Whether the arrow key or the WASD key for a direction is held down. */
+  private updateGamepad(): void {
+    const wasConnected = this.gamepad.isConnected;
+    this.gamepad.update();
+    if (this.gamepad.isConnected !== wasConnected) {
+      this.hint.setText(this.gamepad.isConnected ? HINTS.gamepad : HINTS.keyboard);
+    }
+  }
+
+  /** Whether the player holds a direction, with the arrow keys, the WASD keys or a controller. */
   private isHeld(direction: Direction): boolean {
-    return this.cursors[direction].isDown || this.wasd[direction].isDown;
+    return this.directionKeys(direction).some((key) => key.isDown);
   }
 
-  /** Walking speed, or sprinting speed while the Shift key is held down. */
+  private directionKeys(direction: Direction): Phaser.Input.Keyboard.Key[] {
+    return [this.cursors[direction], this.wasd[direction], this.gamepad.keys[direction]];
+  }
+
+  /** Walking speed, or sprinting speed while the player holds a key or a button for sprinting. */
   private get moveSpeed(): number {
-    return this.cursors.shift.isDown ? SPRINT_SPEED : WALK_SPEED;
+    const isSprinting = this.cursors.shift.isDown || this.gamepad.keys.sprint.isDown;
+    return isSprinting ? SPRINT_SPEED : WALK_SPEED;
   }
 
-  /** Starts a dash after a double tap in one of the directions, and stops the dash when time is up. */
+  /** Starts a dash after a double tap or with the dash button of a controller, and stops the dash when time is up. */
   private updateDash(time: number, onGround: boolean, directions: readonly Direction[]): void {
     if (onGround) {
       this.canAirDash = true;
@@ -484,9 +522,22 @@ export class MainScene extends Phaser.Scene {
     if (this.dash && time >= this.dashEnd) {
       this.dash = undefined;
     }
+    const isReady = !this.dash && time >= this.dashEnd + DASH_COOLDOWN;
+    const canDash = isReady && (onGround || this.canAirDash);
+    const startDash = (direction: Direction) => {
+      this.dash = direction;
+      this.dashEnd = time + DASH_TIME;
+      this.canAirDash = onGround;
+      this.lastTap = { time: -Infinity };
+    };
+    if (Phaser.Input.Keyboard.JustDown(this.gamepad.keys.dash) && canDash) {
+      const facing = this.player.flipX ? 'right' : 'left';
+      startDash(directions.find((direction) => this.isHeld(direction)) ?? facing);
+      return;
+    }
     for (const direction of directions) {
-      // Check both keys, because JustDown also clears the key press.
-      const taps = [this.cursors[direction], this.wasd[direction]].filter((key) =>
+      // Check every key, because JustDown also clears the key press.
+      const taps = this.directionKeys(direction).filter((key) =>
         Phaser.Input.Keyboard.JustDown(key),
       );
       if (taps.length === 0) {
@@ -494,12 +545,8 @@ export class MainScene extends Phaser.Scene {
       }
       const isDoubleTap =
         this.lastTap.direction === direction && time - this.lastTap.time <= DOUBLE_TAP_TIME;
-      const isReady = !this.dash && time >= this.dashEnd + DASH_COOLDOWN;
-      if (isDoubleTap && isReady && (onGround || this.canAirDash)) {
-        this.dash = direction;
-        this.dashEnd = time + DASH_TIME;
-        this.canAirDash = onGround;
-        this.lastTap = { time: -Infinity };
+      if (isDoubleTap && canDash && !this.dash) {
+        startDash(direction);
       } else {
         this.lastTap = { direction, time };
       }
@@ -688,7 +735,7 @@ export class MainScene extends Phaser.Scene {
   /** Moves the player up and down above the top-down floor. Returns whether the player is in the air. */
   private updateTopDownJump(time: number, seconds: number): boolean {
     // The other jump keys walk up the map in this view.
-    const { space } = this.cursors;
+    const jumpKeys = [this.cursors.space, this.gamepad.keys.jump];
     const ledge = this.ledgeBelowPlayer();
     const support = this.elevationOf(ledge);
     if (this.height <= support && this.climbSpeed <= 0) {
@@ -697,7 +744,9 @@ export class MainScene extends Phaser.Scene {
       this.revealedHeight = 0;
       this.canDoubleJump = true;
     }
-    const isJumpPressed = Phaser.Input.Keyboard.JustDown(space);
+    // Check every key, because JustDown also clears the key press.
+    const isJumpPressed =
+      jumpKeys.filter((key) => Phaser.Input.Keyboard.JustDown(key)).length > 0;
     if (isJumpPressed) {
       this.lastJumpPress = time;
     }
@@ -711,7 +760,7 @@ export class MainScene extends Phaser.Scene {
       this.stopDash();
       this.lastJumpPress = -Infinity;
       this.canDoubleJump = false;
-    } else if (!space.isDown && this.climbSpeed > SHORT_JUMP_SPEED) {
+    } else if (!jumpKeys.some((key) => key.isDown) && this.climbSpeed > SHORT_JUMP_SPEED) {
       this.climbSpeed = SHORT_JUMP_SPEED;
     }
 
@@ -948,7 +997,7 @@ export class MainScene extends Phaser.Scene {
     this.lastOnGround = -Infinity;
     this.lastJumpPress = -Infinity;
     // Forget a jump key that was pressed while the camera was moving.
-    this.jumpKeys.forEach((key) => key.reset());
+    [...this.jumpKeys, this.gamepad.keys.dash].forEach((key) => key.reset());
     this.lastTap = { time: -Infinity };
     this.dashFrom = undefined;
 
@@ -1917,7 +1966,7 @@ export class MainScene extends Phaser.Scene {
     this.bases = this.scenery.flatMap(({ zones }) => zones);
     this.fire = new Fire(this, DEPTH.groundLight);
 
-    this.hint = this.add.text(16, 16, 'Arrows or WASD: walk\nShift: sprint\nLeft or right twice: dash, from above also up or down\nUp, W or Space: jump, again in the air: double jump\n1: change view', {
+    this.hint = this.add.text(16, 16, HINTS.keyboard, {
       fontFamily: 'monospace',
       fontSize: '10px',
       color: '#3b1c12',

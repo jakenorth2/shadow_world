@@ -27,6 +27,18 @@ Two players who open the same address, including the `?map=...` part, are on the
 other. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
 helps the browsers to find each other, so both computers need internet access.
 
+## Controls
+
+| Action | Keyboard | Controller, such as the Backbone |
+| --- | --- | --- |
+| Walk | Arrow keys or WASD | Left stick or D-pad |
+| Jump, and again in the air | Space, in the side view also up | A (cross) |
+| Dash | Tap a direction twice | B (circle), or tap a direction twice |
+| Sprint | Shift | X (square) or a trigger |
+| Change the view | 1 | Y (triangle) |
+
+Some browsers only allow controllers on `https://` addresses and on `localhost`.
+
 ## Publishing
 
 Every push to `master` builds the game and publishes `dist/` to GitHub Pages, through
@@ -38,6 +50,7 @@ Source > GitHub Actions.
 - `src/main.ts`: Phaser configuration
 - `src/scenes/`: one file per scene
 - `src/multiplayer/`: the connection to the other player
+- `src/input/`: the game controller
 - `public/assets/`: images, audio and maps, loaded as `assets/<file>`
 
 ## Art credits
