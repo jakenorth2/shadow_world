@@ -1,7 +1,14 @@
 import { random } from '../levels/random';
 import { BoardMark } from './createBoards';
 import { DIRT_BRIGHTNESS } from './dirtTexture';
-import { BRIGHT_COLOR, BRIGHT_GRASS_COLOR, DIRT_COLOR, GROUND_COLOR, type Color } from './palette';
+import {
+  BRIGHT_COLOR,
+  BRIGHT_GRASS_COLOR,
+  DIRT_COLOR,
+  FRINGE_COLOR,
+  GROUND_COLOR,
+  type Color,
+} from './palette';
 import { SHADOW_ALPHA, crumble } from './shadows';
 
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
@@ -272,7 +279,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   }
 
   smoothFoot(parts, width, height, topY);
-  paintParts(context, parts, width, height, tilt, shape.dirtTexture);
+  paintParts(context, parts, width, height, tilt, FRINGE_COLOR, shape.dirtTexture);
 }
 
 /** Removes single specks around the foot of the wall, and closes small holes in the shadow. */
@@ -378,7 +385,7 @@ export function drawPlatform(
       }
     }
   }
-  paintParts(context, parts, width, height, tilt);
+  paintParts(context, parts, width, height, tilt, BRIGHT_COLOR);
 }
 
 /** Paints the dirt and the grass brighter, and the outline stronger, the more the camera tilts. */
@@ -388,6 +395,7 @@ function paintParts(
   width: number,
   height: number,
   tilt: number,
+  outline: Color,
   dirtTexture?: Uint8Array,
 ): void {
   const image = context.createImageData(width, height);
@@ -445,7 +453,7 @@ function paintParts(
         isTop(parts[index - width]) ||
         isTop(parts[index + width]);
       if (touchesTop) {
-        paint(index, BRIGHT_COLOR, 1, tilt);
+        paint(index, outline, 1, tilt);
       }
     }
   }

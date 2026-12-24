@@ -212,6 +212,8 @@ const PIT_FALL_TIME = 500;
 const OUTLINE_COLOR = '#f4d873';
 /** Length of the change between the side view and the top-down view (milliseconds). */
 const VIEW_CHANGE_TIME = 1500;
+/** Time in which the walls of the pits fade, right next to the side view (milliseconds). */
+const PIT_WALL_FADE_TIME = 250;
 /** Share of that time that a jump onto raised ground takes. The jump lands when the camera arrives. */
 const VIEW_JUMP_SHARE = ((2 * JUMP_SPEED) / GRAVITY) * (1000 / VIEW_CHANGE_TIME);
 /** Distance from the middle of the player frame to the feet. */
@@ -1262,10 +1264,13 @@ export class MainScene extends Phaser.Scene {
       layer.setVisible(tilt < 1);
     }
     // The far walls of the pits leave together with the ground, while the pits open up on the floor.
+    // The camera starts and stops gently, so the time since the side view follows from the tilt.
+    const sideTime = (Math.acos(1 - 2 * tilt) / Math.PI) * VIEW_CHANGE_TIME;
+    const wallAlpha = Math.max(0, 1 - sideTime / PIT_WALL_FADE_TIME);
     for (const { wall, band } of this.pits) {
       wall
         .setY(cameraTop + GROUND_ROW * TILE + slide)
-        .setAlpha(1 - tilt)
+        .setAlpha(wallAlpha)
         .setVisible(band === 'inside' && tilt < 1);
     }
     // The mounds take over from the raised ground as soon as the camera moves.
@@ -1278,7 +1283,8 @@ export class MainScene extends Phaser.Scene {
     if (tilt > 0) {
       const laneStart = Math.min(0, this.laneTop - this.topDownScroll);
       const farEdge = Math.round(Phaser.Math.Linear(GROUND_ROW * TILE, laneStart, tilt));
-      const nearEdge = GROUND_ROW * TILE + slide;
+      // The floor goes on behind the ground, so that the walls of the pits fade into the floor.
+      const nearEdge = Math.max(GROUND_ROW * TILE + slide, LEVEL_PIXEL_HEIGHT);
       // The black ground of the side view gets its brown color while the camera moves.
       const [red, green, blue] = mixColors([0, 0, 0], GROUND_COLOR, tilt);
       this.floor.fillStyle(Phaser.Display.Color.GetColor(red, green, blue));

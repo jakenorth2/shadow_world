@@ -11,6 +11,8 @@ export const DIRT_COLOR: Color = [0x4e, 0x25, 0x19];
 export const PIT_COLOR: Color = [0x18, 0x0b, 0x07];
 /** Outlines and the rim of the pits: an orange from the side view's sky. */
 export const BRIGHT_COLOR: Color = [0xda, 0x8b, 0x3d];
+/** The fringe of grass around the top of the raised ground: the next darker orange of that sky. */
+export const FRINGE_COLOR: Color = [0xb8, 0x5f, 0x30];
 
 /** The rare bright grass, and the bright specks on the trees and the raised ground from above. */
 export const BRIGHT_GRASS_COLOR: Color = [0x8e, 0x4c, 0x35];
