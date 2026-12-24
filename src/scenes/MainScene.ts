@@ -82,6 +82,7 @@ import {
   toCss,
 } from './palette';
 import { Fire, drawLogs } from './bonfire';
+import { MoundOutline } from './moundOutline';
 import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
@@ -1000,7 +1001,7 @@ export class MainScene extends Phaser.Scene {
     return ledge ? (GROUND_ROW - ledge.top) * TILE : 0;
   }
 
-  /** Whether the feet are inside the oval of a mound or a platform, at any height. */
+  /** Whether the feet are inside the edge of a mound or a platform, at any height. */
   private isPlayerWithin(ledge: Mound | Platform): boolean {
     const { position } = this.player.body;
     const x = position.x + PLAYER_FEET.width / 2;
@@ -1052,8 +1053,9 @@ export class MainScene extends Phaser.Scene {
         const reach = ledge.shape.width / 2 - PLAYER_FEET.width;
         to = {
           x: Phaser.Math.Clamp(from.x, ledge.image.x - reach, ledge.image.x + reach),
-          y: ledge.mapY + PLAYER_FEET.height / 2 - FEET_OFFSET,
+          y: 0,
         };
+        to.y = this.ledgeMiddleY(ledge, to.x) + PLAYER_FEET.height / 2 - FEET_OFFSET;
         height = this.elevationOf(ledge);
       } else {
         // Someone who is above a pit steps down next to the pit.
@@ -1165,15 +1167,23 @@ export class MainScene extends Phaser.Scene {
   private slideOverMap(seconds: number): void {
     const { x, y } = this.player;
     const isInPit = y + FEET_OFFSET > this.bandTop + GROUND_ROW * TILE + 2;
+    const ledge = this.sideLedgeBelow(x);
     const target =
-      this.sideLedgeBelow(x) ??
+      ledge ??
       this.pits.find(
         (pit) =>
           isInPit && pit.band === 'inside' && x > pit.x * TILE && x < (pit.x + pit.width) * TILE,
       );
     if (target) {
       const step = MAP_SLIDE_SPEED * seconds;
-      this.mapFeetY += Phaser.Math.Clamp(target.mapY - this.mapFeetY, -step, step);
+      const mapY = ledge
+        ? Phaser.Math.Clamp(
+            this.ledgeMiddleY(ledge, x),
+            this.laneTop + 1,
+            this.laneTop + LANE_HEIGHT - 1,
+          )
+        : target.mapY;
+      this.mapFeetY += Phaser.Math.Clamp(mapY - this.mapFeetY, -step, step);
     }
   }
 
@@ -1615,12 +1625,19 @@ export class MainScene extends Phaser.Scene {
 
   /**
    * How far a point is from the middle of a mound or a platform: below 1, feet at that point touch
-   * the oval. Physics has no ovals, so the scene checks the mounds and platforms itself.
+   * the edge. Physics has no such shapes, so the scene checks the mounds and platforms itself.
    */
   private ledgeDistance({ image, mapY, shape }: Mound | Platform, x: number, y: number): number {
     const dx = (x - image.x) / ((shape.width + PLAYER_FEET.width) / 2);
     const dy = (y - mapY) / (shape.length + PLAYER_FEET.height / 2);
-    return Math.hypot(dx, dy);
+    return 'outline' in shape ? shape.outline.distance(dx, dy) : Math.hypot(dx, dy);
+  }
+
+  /** The middle of the top at a place from left to right, on the top-down map. */
+  private ledgeMiddleY({ image, mapY, shape }: Mound | Platform, x: number): number {
+    return 'outline' in shape
+      ? mapY + shape.outline.middleAt(x - image.x + shape.width / 2)
+      : mapY;
   }
 
   /** Pushes the player out to the edge of a mound, so that the player slides around the mound. */
@@ -2146,6 +2163,8 @@ export class MainScene extends Phaser.Scene {
     const size = measureMound(sizes);
     const shape: MoundShape = {
       ...sizes,
+      // The outline has its own random numbers, so the rest of the map does not depend on it.
+      outline: new MoundOutline(sizes.width, sizes.length, `${this.seed}/mound-${x}-${mapY}`),
       heaps,
       frontGaps,
       footDirt,

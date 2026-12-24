@@ -1,21 +1,21 @@
 import { createRandom } from '../levels/random';
+import { createOrganicEdge, type EdgeStyle } from './organicEdge';
 import { BRIGHT_COLOR, PIT_COLOR, mixColors, toCss } from './palette';
 
 /** Room around the oval in the picture of a pit, for the uneven edge and the cracks, in pixels. */
 const ROOM = { x: 46, y: 28 };
 /** How far down the picture of a pit the wall reaches its darkest color: 1 is the whole height. */
 const WALL_SHARE = 0.8;
-/** Large bends in the edge: how many there are around the pit, and their size compared to the pit. */
-const BENDS = [
-  { count: 2, size: 0.07 },
-  { count: 3, size: 0.09 },
-  { count: 5, size: 0.05 },
-];
-/** The crags: average distance between two corners of the edge, and how far a corner sticks out. */
-const CORNER_SPACING = 7;
-const CORNER_SIZE = 3.2;
-/** The edge never bends farther in or out than this. The average pit is as large as its oval. */
-const EDGE_LIMITS = { min: 0.74, max: 1.08 };
+const EDGE: EdgeStyle = {
+  bends: [
+    { count: 2, size: 0.07 },
+    { count: 3, size: 0.09 },
+    { count: 5, size: 0.05 },
+  ],
+  cornerSpacing: 7,
+  cornerSize: 3.2,
+  limits: { min: 0.74, max: 1.08 },
+};
 /** Cracks look shorter from north to south, like everything on the ground. */
 const CRACK_FLATNESS = 0.65;
 /** How far a crack starts inside the pit, so that the hole opens into the crack, in pixels. */
@@ -55,7 +55,7 @@ export class PitShape {
     this.height = holeHeight + 2 * ROOM.y;
     this.marks = new Uint8Array(this.width * this.height);
 
-    const edge = this.createEdge();
+    const edge = createOrganicEdge(this.random, holeWidth, holeHeight, EDGE);
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const dx = (x + 0.5 - this.width / 2) / (holeWidth / 2);
@@ -127,48 +127,6 @@ export class PitShape {
 
   private between(min: number, max: number): number {
     return min + this.random() * (max - min);
-  }
-
-  /** Creates the distance from the middle to the edge for every angle, where 1 is on the oval. */
-  private createEdge(): (angle: number) => number {
-    const bends = BENDS.map(({ count, size }) => ({
-      count,
-      size: size * this.between(0.6, 1.3),
-      turn: this.between(0, 2 * Math.PI),
-    }));
-    const radius = (this.holeWidth + this.holeHeight) / 4;
-    const cornerCount = Math.round((2 * Math.PI * radius) / CORNER_SPACING);
-    // Straight lines between corners at uneven distances look like broken rock.
-    const corners = Array.from({ length: cornerCount }, (_, index) => ({
-      position: (index + this.between(0.1, 0.9)) / cornerCount,
-      size: (this.between(-1, 1) * CORNER_SIZE) / radius,
-    }));
-
-    const steps = 720;
-    const edge = Array.from({ length: steps }, (_, step) => {
-      const position = step / steps;
-      const angle = position * 2 * Math.PI;
-      const found = corners.findIndex((corner) => corner.position > position);
-      const next = corners[found < 0 ? 0 : found];
-      const last = corners[((found < 0 ? 0 : found) + cornerCount - 1) % cornerCount];
-      const length = (next.position - last.position + 1) % 1;
-      const share = ((position - last.position + 1) % 1) / length;
-      return (
-        1 +
-        bends.reduce((sum, { count, size, turn }) => sum + size * Math.sin(count * angle + turn), 0) +
-        last.size +
-        (next.size - last.size) * share
-      );
-    });
-    // Keep the area of the oval, so that every pit stays large enough to fall into.
-    const area = edge.reduce((sum, distance) => sum + distance ** 2, 0) / steps;
-    const scaled = edge.map((distance) =>
-      Math.min(EDGE_LIMITS.max, Math.max(EDGE_LIMITS.min, distance / Math.sqrt(area))),
-    );
-    return (angle) => {
-      const position = (angle / (2 * Math.PI) + 1) % 1;
-      return scaled[Math.floor(position * steps) % steps];
-    };
   }
 
   /** Splits the ground with cracks that run away from the middle, at uneven distances. */

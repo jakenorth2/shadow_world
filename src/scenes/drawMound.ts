@@ -9,6 +9,7 @@ import {
   GROUND_COLOR,
   type Color,
 } from './palette';
+import type { MoundOutline } from './moundOutline';
 import { SHADOW_ALPHA, crumble } from './shadows';
 
 /** Room around the mound in the picture for the bumps and the outline, in pixels. */
@@ -66,6 +67,8 @@ export interface MoundShape {
   width: number;
   length: number;
   wall: number;
+  /** The uneven edge of the top, seen from above. */
+  outline: MoundOutline;
   /** How far the dirt sticks out, for each pixel along an edge. The pattern repeats. */
   bumps: number[];
   /** Whether the grass has a pixel at `x` along the mound and `y` pixels above its foot. */
@@ -128,7 +131,7 @@ export function measureMound({ width, length, wall }: Pick<MoundShape, 'width' |
 
 /**
  * Draws a raised area for a camera tilt from 0 to 1. At 0 the area is the black block with grass
- * from the side view. At 1 the area is an oval mound with a dirt wall, seen from above.
+ * from the side view. At 1 the area is a mound with an uneven edge and a dirt wall, seen from above.
  */
 export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, tilt: number): void {
   const { width: moundWidth, bumps, hasGrass, frontGaps } = shape;
@@ -142,15 +145,12 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     parts[y * width + x + SIDE_ROOM] = part;
   };
 
-  const reachAt = (x: number) => {
-    const across = Math.min(1, Math.abs((x + 0.5) / (moundWidth / 2) - 1));
-    return Math.round(length * Math.sqrt(1 - across * across));
-  };
+  /** How far the front edge of the top is below the middle, or above the middle if negative. */
+  const frontAt = (x: number) => Math.round(shape.outline.frontAt(x) * tilt);
 
   for (let x = 0; x < moundWidth; x++) {
-    const across = (x + 0.5) / (moundWidth / 2) - 1;
-    const reach = reachAt(x);
-    const back = topY - reach;
+    const reach = frontAt(x);
+    const back = topY + Math.round(shape.outline.backAt(x) * tilt);
     const front = topY + reach;
 
     for (let y = 0; y < GRASS_ROOM; y++) {
@@ -172,7 +172,8 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     const tuftColumn = Math.floor(x / 16);
     for (const [row, position] of [1, 0.45, -0.1, -0.6].entries()) {
       const isTuft = row === 0 ? !frontGaps[tuftColumn] : (tuftColumn + row * 2) % 3 === 0;
-      if (!isTuft || (row > 0 && Math.hypot(across, position) > 0.85)) {
+      const across = (x + 0.5) / (moundWidth / 2) - 1;
+      if (!isTuft || (row > 0 && shape.outline.distance(across, position) > 0.85)) {
         continue;
       }
       const tuftFoot = row === 0 ? front : topY + Math.round(length * position);
@@ -185,7 +186,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   }
 
   for (const { x, position, height: markHeight } of shape.wallSpecks) {
-    const markY = topY + reachAt(x) + Math.round(wall * position);
+    const markY = topY + frontAt(x) + Math.round(wall * position);
     for (let y = markY; y < markY + markHeight; y++) {
       if (parts[y * width + x + SIDE_ROOM] === Part.Wall) {
         set(x, y, Part.Speck);
@@ -202,7 +203,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     }
   };
   for (const { x: middle, offset, radius } of shape.footDirt) {
-    const middleY = baseY + reachAt(middle) + Math.round(offset * tilt);
+    const middleY = baseY + frontAt(middle) + Math.round(offset * tilt);
     for (let x = -Math.ceil(radius); x <= radius; x++) {
       for (let y = -Math.ceil(radius / 2); y <= radius / 2; y++) {
         if (Math.hypot(x, y * 2) <= radius) {
@@ -212,7 +213,7 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
     }
   }
   for (const { x: left, offset } of shape.footGrass) {
-    const tuftFoot = baseY + reachAt(left + 8) + Math.round(offset * tilt);
+    const tuftFoot = baseY + frontAt(left + 8) + Math.round(offset * tilt);
     for (let x = 0; x < 16; x++) {
       for (let y = 0; y < GRASS_ROOM; y++) {
         if (hasGrass(left + x, y)) {
@@ -223,17 +224,17 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   }
 
   // Bumps on the left and right ends of the wall.
-  for (let y = topY; y < baseY; y++) {
-    const bump = Math.min(bumps[(y - topY) % bumps.length], MARGIN - 1);
+  for (let row = 0; row < wall; row++) {
+    const bump = Math.min(bumps[row % bumps.length], MARGIN - 1);
     for (let x = 1; x <= bump; x++) {
-      set(-x, y, Part.Wall);
-      set(moundWidth - 1 + x, y, Part.Wall);
+      set(-x, topY + frontAt(0) + row, Part.Wall);
+      set(moundWidth - 1 + x, topY + frontAt(moundWidth - 1) + row, Part.Wall);
     }
   }
 
   // Heaps of dirt against the wall, from back to front. The heaps are the same in both views.
   const heaps = shape.heaps
-    .map((heap) => ({ ...heap, foot: baseY + reachAt(heap.x) + heap.offset * tilt }))
+    .map((heap) => ({ ...heap, foot: baseY + frontAt(heap.x) + heap.offset * tilt }))
     .sort((a, b) => a.foot - b.foot);
   for (const heap of heaps) {
     const { radius } = heap;
