@@ -20,8 +20,10 @@ export interface PlayerState {
   isInSideView: boolean;
   /** Whether the player passes in front of all scenery, as in the open in the side view. */
   isInFront: boolean;
-  /** Whether something large in the player's own lane hides the player, as seen from the side. */
-  isCovered: boolean;
+  /** Whether something large in the player's own lane hides the player from the lane to the south. */
+  isCoveredFromSouth: boolean;
+  /** The same for someone in the lane to the north. */
+  isCoveredFromNorth: boolean;
   /** A dash and a jump have the same picture, so the picture does not tell. */
   isDashing: boolean;
   /** 1 is the normal size. The player gets smaller while falling into a pit. */
@@ -52,7 +54,8 @@ export function parsePlayerState(message: unknown): PlayerState | undefined {
     isBetween(state.size, 0, 2) &&
     typeof state.isInSideView === 'boolean' &&
     typeof state.isInFront === 'boolean' &&
-    typeof state.isCovered === 'boolean' &&
+    typeof state.isCoveredFromSouth === 'boolean' &&
+    typeof state.isCoveredFromNorth === 'boolean' &&
     typeof state.isDashing === 'boolean' &&
     typeof state.facesRight === 'boolean' &&
     typeof state.isBlue === 'boolean' &&

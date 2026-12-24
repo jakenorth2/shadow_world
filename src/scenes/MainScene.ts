@@ -209,10 +209,12 @@ const MAP_SLIDE_SPEED = 300;
 const FRIEND_FADE_TIME = 250;
 /** Depth in a pit at which the friend is out of sight from above, in pixels. */
 const FRIEND_FALL_DEPTH = 70;
-/** Look of the friend in the side view from one lane farther north, which is in the distance. */
-const NEXT_LANE_LOOK = { scale: 0.8, alpha: 0.6 };
+/** How well the friend is visible in the side view from a lane next to this one. */
+const NEXT_LANE_ALPHA = 0.6;
+/** Size of that friend: the lane to the north is farther away, and the lane to the south is nearer. */
+const NEXT_LANE_SCALE = { north: 0.8, south: 1.2 };
 /**
- * Scenery that hides a friend in the distance, with the part that touches the ground: the trunk of a
+ * Scenery that hides a friend in a lane next to this one, with the part that touches the ground: the trunk of a
  * tree, the pillars of an arch, or the whole house. Everything else is too small or see-through.
  */
 const HIDING_SCENERY: readonly SceneryName[] = [
@@ -2301,22 +2303,22 @@ export class MainScene extends Phaser.Scene {
 
   /**
    * Whether a house, a pillar, a tree trunk or raised ground in this player's lane hides the player
-   * from someone who looks from the south. In the top-down view and while the view changes, the
+   * from someone in the lane to the south or to the north. In the top-down view and while the view changes, the
    * scenery is where the map has it.
    */
-  private isHiddenInLane(x: number, feetY: number): boolean {
+  private isHiddenInLane(x: number, feetY: number, from: 'south' | 'north'): boolean {
     const isSide = this.view === 'side';
-    if (isSide && !this.behindScenery) {
-      return false;
-    }
+    // Whether something at a place is between the player and the one who looks.
+    const isBetween = (place: number, own: number) =>
+      from === 'south' ? place > own : place < own;
     const lane = laneAt(feetY);
     const isBehindScenery = this.scenery.some((piece) => {
-      const isNearer = isSide
-        ? piece.band === 'inside' && piece.image.depth > this.player.depth
-        : laneAt(piece.floorY) === lane && piece.floorY > feetY;
+      const isInTheWay = isSide
+        ? piece.band === 'inside' && isBetween(piece.image.depth, this.player.depth)
+        : laneAt(piece.floorY) === lane && isBetween(piece.floorY, feetY);
       const left = isSide ? piece.sideX : piece.x;
       return (
-        isNearer &&
+        isInTheWay &&
         HIDING_SCENERY.includes(piece.frame) &&
         SCENERY_BASES[piece.frame].some(
           (base) => x > left + base.x && x < left + base.x + base.width,
@@ -2326,19 +2328,19 @@ export class MainScene extends Phaser.Scene {
     if (isBehindScenery || this.view !== 'topDown') {
       return isBehindScenery;
     }
-    // Someone on the far half of the raised ground is on top, not behind.
+    // Someone on top of the raised ground is not behind the raised ground.
     const ledge = this.ledgeBelowPlayer();
     return this.mounds.some(
       (mound) =>
         mound !== ledge &&
         laneAt(mound.mapY) === lane &&
-        mound.mapY > feetY &&
+        isBetween(mound.mapY, feetY) &&
         Math.abs(x - mound.image.x) < mound.shape.width / 2,
     );
   }
 
-  /** The pose of a friend in the distance, who never jumps: idle, walking or dashing. */
-  private distantPose(state: PlayerState): Pick<PlayerState, 'animation' | 'frame'> {
+  /** The pose of a friend in a lane next to this one, who never jumps: idle, walking or dashing. */
+  private nextLanePose(state: PlayerState): Pick<PlayerState, 'animation' | 'frame'> {
     const { x, feetY } = this.friendLastPlace;
     const isMoving = Math.hypot(state.x - x, state.feetY - feetY) > 0.2;
     if (state.animation !== 'jump' || state.isDashing) {
@@ -2367,7 +2369,8 @@ export class MainScene extends Phaser.Scene {
       lane: laneAt(this.laneTop),
       isInSideView: this.view === 'side',
       isInFront: this.view === 'side' && !this.behindScenery,
-      isCovered: this.isHiddenInLane(player.x, this.mapFeetY),
+      isCoveredFromSouth: this.isHiddenInLane(player.x, this.mapFeetY, 'south'),
+      isCoveredFromNorth: this.isHiddenInLane(player.x, this.mapFeetY, 'north'),
       isDashing: this.dash !== undefined,
     };
     if (this.view === 'side') {
@@ -2383,7 +2386,8 @@ export class MainScene extends Phaser.Scene {
     return {
       ...state,
       feetY,
-      isCovered: this.isHiddenInLane(player.x, feetY),
+      isCoveredFromSouth: this.isHiddenInLane(player.x, feetY, 'south'),
+      isCoveredFromNorth: this.isHiddenInLane(player.x, feetY, 'north'),
       sortY: (player.depth - DEPTH.standing) * 1000,
       height: this.height,
       lane: laneAt(this.ledgeBelowPlayer()?.mapY ?? feetY),
@@ -2450,10 +2454,12 @@ export class MainScene extends Phaser.Scene {
       ({ image, shape, band }) =>
         band === 'inside' && Math.abs(x - image.x) < (shape.width + PLAYER_BODY.width) / 2,
     );
-    // A friend in the next lane is in the distance, always on the flat ground: without jumps, raised
-    // ground, platforms and falls.
+    // A friend in a lane next to this one is always on the flat ground: without jumps, raised ground,
+    // platforms and falls.
     const lane = laneAt(this.laneTop);
-    const isInNextLane = state.lane === lane - 1;
+    const isNorth = state.lane === lane - 1;
+    const isInNextLane = isNorth || state.lane === lane + 1;
+    const laneScale = isNorth ? NEXT_LANE_SCALE.north : NEXT_LANE_SCALE.south;
     const smooth = Math.min(1, delta / 60);
     const ground = state.isInSideView || isInNextLane ? 0 : this.elevationOf(mound);
     this.friendGround = Phaser.Math.Linear(this.friendGround, ground, smooth);
@@ -2461,11 +2467,13 @@ export class MainScene extends Phaser.Scene {
       state.isInSideView && !isInNextLane ? height : Math.max(height, this.friendGround);
     this.friendSideScale = Phaser.Math.Linear(
       this.friendSideScale,
-      isInNextLane ? NEXT_LANE_LOOK.scale : 1,
+      isInNextLane ? laneScale : 1,
       smooth,
     );
     // From 0 in this lane to 1 in the next lane.
-    const distance = (1 - this.friendSideScale) / (1 - NEXT_LANE_LOOK.scale);
+    const { north, south } = NEXT_LANE_SCALE;
+    const farthest = this.friendSideScale < 1 ? north : south;
+    const distance = (this.friendSideScale - 1) / (farthest - 1);
     const sideY = this.bandTop + GROUND_ROW * TILE - nearHeight * (1 - distance);
     const detour =
       state.isInSideView || ledge || isInNextLane ? 1 : this.pitDetourScale(x, feetY);
@@ -2473,7 +2481,8 @@ export class MainScene extends Phaser.Scene {
     let visibility = Number(state.lane === lane);
     if (isInNextLane) {
       const isFalling = state.size < 1 || height < -4;
-      visibility = isFalling || state.isCovered ? 0 : NEXT_LANE_LOOK.alpha;
+      const isCovered = isNorth ? state.isCoveredFromSouth : state.isCoveredFromNorth;
+      visibility = isFalling || isCovered ? 0 : NEXT_LANE_ALPHA;
     }
     const fadeStep = delta / FRIEND_FADE_TIME;
     this.friendSideAlpha += Phaser.Math.Clamp(
@@ -2486,8 +2495,8 @@ export class MainScene extends Phaser.Scene {
     const alpha = Phaser.Math.Linear(this.friendSideAlpha, 1, tilt);
     let depth = DEPTH.standing + (sortY + 0.4) / 1000;
     if (tilt === 0 && isInNextLane) {
-      // Behind everything in this lane.
-      depth = DEPTH.standing - 0.01;
+      // Behind or in front of everything in this lane.
+      depth = isNorth ? DEPTH.standing - 0.01 : DEPTH.sidePlayer + 0.01;
     } else if (tilt === 0) {
       // Behind scenery and platforms that are nearer than the friend, and otherwise in front of
       // everything.
@@ -2506,7 +2515,7 @@ export class MainScene extends Phaser.Scene {
     } else if (tilt < 1 && sortY > this.bandTop + NEAR_SCENERY_TOP) {
       depth += DEPTH.nearScenery - DEPTH.standing;
     }
-    const pose = tilt < 1 && isInNextLane ? this.distantPose(state) : state;
+    const pose = tilt < 1 && isInNextLane ? this.nextLanePose(state) : state;
     this.friendLastPlace = { x, feetY };
     this.friend.show({ ...state, ...pose }, {
       x,
