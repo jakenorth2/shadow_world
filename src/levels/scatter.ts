@@ -2,7 +2,6 @@ import {
   GROUND_ROW,
   LEVEL_WIDTH,
   PLATFORM_TILES,
-  SCENERY_BASES,
   SCENERY_FRAMES,
   type GroundArea,
   type PlatformType,
@@ -275,35 +274,4 @@ function coverArea({ x, width, top, mapY }: TerrainPlacement, tileSize: number):
     top: mapY - halfDepth - height,
     bottom: mapY + halfDepth,
   };
-}
-
-/** Finds the nearest place where the whole base of a piece stands on one area of the ground. */
-export function findSideSpot(
-  frame: SceneryName,
-  x: number,
-  areas: GroundArea[],
-  tileSize: number,
-): { sideX: number; ground: number } {
-  const bases = SCENERY_BASES[frame];
-  const baseLeft = Math.min(...bases.map((base) => base.x));
-  const baseRight = Math.max(...bases.map((base) => base.x + base.width));
-  const levelRight = Math.max(...areas.map((area) => area.x + area.width)) * tileSize;
-
-  let best = { sideX: Infinity, ground: 0 };
-  for (const area of areas) {
-    const min = Math.max(0, area.x * tileSize - baseLeft);
-    const max = Math.min(
-      levelRight - SCENERY_FRAMES[frame].width,
-      (area.x + area.width) * tileSize - baseRight,
-    );
-    if (min > max) {
-      continue;
-    }
-    const sideX = Math.min(Math.max(x, min), max);
-    if (Math.abs(sideX - x) < Math.abs(best.sideX - x)) {
-      best = { sideX, ground: area.top };
-    }
-  }
-  // If no stretch is wide enough, let the piece reach over a step.
-  return best.sideX === Infinity ? { sideX: x, ground: GROUND_ROW } : best;
 }

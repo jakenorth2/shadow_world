@@ -35,7 +35,6 @@ import { GamepadKeys } from '../input/gamepadKeys';
 import { TouchControls } from '../input/touchControls';
 import {
   OVAL_FLATNESS,
-  findSideSpot,
   layGround,
   scatterGrass,
   scatterPlatforms,
@@ -369,10 +368,6 @@ interface Platform extends PlatformPlacement {
 }
 
 interface SceneryPiece extends SceneryPlacement {
-  /** Left edge in the side view, where the piece has to stand clear of the steps of the mounds. */
-  sideX: number;
-  /** Ground row that the piece stands on in the side view. */
-  ground: number;
   image: Phaser.GameObjects.Image;
   shadow: Phaser.GameObjects.Image;
   /** Dirt that covers the flat bottom of the piece in the top-down view. */
@@ -493,7 +488,7 @@ export class MainScene extends Phaser.Scene {
   private details!: Phaser.Tilemaps.TilemapLayer;
   /** Solid tiles of the platforms in the side view. The pictures of the floaters are shown instead. */
   private platforms!: Phaser.Tilemaps.TilemapLayer;
-  /** The raised areas in the side view, with their grass and rough edges. */
+  /** Solid tiles of the raised areas in the side view. The pictures of the mounds are shown instead. */
   private raisedGround!: Phaser.Tilemaps.TilemapLayer;
   private groundCollider!: Phaser.Physics.Arcade.Collider;
   /** The low piece of scenery that the player is jumping over in the top-down view. */
@@ -1200,7 +1195,11 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Chooses the lane of the map that the side view shows, and sorts everything into it. */
+  /**
+   * Chooses the lane of the map that the side view shows, and sorts everything into it. Scenery always
+   * keeps its place from left to right and stands on the flat ground: in front of raised ground that
+   * is farther north, behind raised ground that is farther south, and over pits.
+   */
   private selectLane(lane: number): void {
     this.laneTop = lane * LANE_HEIGHT;
     this.bandTop = this.laneTop + (LANE_HEIGHT - LEVEL_PIXEL_HEIGHT) / 2;
@@ -1215,16 +1214,8 @@ export class MainScene extends Phaser.Scene {
       feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
     const pits = this.pits.filter(({ band }) => band === 'inside');
-    const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
       piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
-      // Scenery can stand over a pit, so that the piece keeps its place from the map. Scenery behind
-      // a mound stays behind the mound, on the flat ground, instead of on top.
-      const areas = layGround(
-        [],
-        mounds.filter(({ mapY }) => mapY <= piece.floorY),
-      );
-      Object.assign(piece, findSideSpot(piece.frame, piece.x, areas, TILE));
       this.updateHangingDirt(piece, pits);
     }
     // A platform that scenery would cover leaves the side view through the top of the window.
@@ -1238,14 +1229,14 @@ export class MainScene extends Phaser.Scene {
 
   /** Gives a piece of scenery some dirt below, if the piece stands over a pit in the side view. */
   private updateHangingDirt(piece: SceneryPiece, pits: Pit[]): void {
-    const { frame, sideX, floorY } = piece;
+    const { frame, x: left, floorY } = piece;
     const contacts = this.findContacts(frame);
     const isOverPit =
       piece.band === 'inside' &&
       pits.some((pit) =>
         contacts.some(
           ({ x, width }) =>
-            sideX + x < (pit.x + pit.width) * TILE && sideX + x + width > pit.x * TILE,
+            left + x < (pit.x + pit.width) * TILE && left + x + width > pit.x * TILE,
         ),
       );
     if (!isOverPit) {
@@ -1280,12 +1271,12 @@ export class MainScene extends Phaser.Scene {
       return false;
     }
     return this.scenery.some(
-      ({ image, sideX, ground, floorY, band }) =>
+      ({ image, x: left, floorY, band }) =>
         band === 'inside' &&
         floorY > mapY &&
-        sideX < (x + width) * TILE &&
-        sideX + image.width > x * TILE &&
-        ground * TILE - image.height < top * TILE + shape.drop,
+        left < (x + width) * TILE &&
+        left + image.width > x * TILE &&
+        GROUND_ROW * TILE - image.height < top * TILE + shape.drop,
     );
   }
 
@@ -1334,9 +1325,7 @@ export class MainScene extends Phaser.Scene {
       ?.setY(cameraTop + GROUND_ROW * TILE + slide)
       .setAlpha(wallAlpha)
       .setVisible(tilt < 1);
-    // The mounds take over from the raised ground as soon as the camera moves.
     this.raisedGround.y = this.bandTop;
-    this.raisedGround.setVisible(tilt === 0);
     this.platforms.y = this.bandTop;
 
     // The floor grows upwards from the top edge of the ground.
@@ -1376,7 +1365,7 @@ export class MainScene extends Phaser.Scene {
       image.setVisible(tilt > 0);
     }
     for (const { image, band } of this.mounds) {
-      // In the side view, the picture adds the heaps of dirt to the raised ground.
+      // The pictures stay in the side view, so that they keep their place between the scenery.
       image.setVisible(tilt > 0 || band === 'inside');
     }
     for (const { image, band } of this.pits) {
@@ -1437,15 +1426,14 @@ export class MainScene extends Phaser.Scene {
     const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
     const shade = Math.round(tilt * SCENERY_SHADES);
     for (const piece of this.scenery) {
-      const { frame, image, shadow, footing, x, floorY, sideX, ground, band } = piece;
+      const { frame, image, shadow, footing, x, floorY, band } = piece;
       image.setTexture(`scenery-${shade}`, frame);
       let depth = DEPTH.standing;
       let scale = 1;
       let alpha = 1;
       if (band === 'inside') {
-        const sideY = this.bandTop + ground * TILE;
-        image.x = Math.round(Phaser.Math.Linear(sideX, x, tilt));
-        image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
+        image.x = x;
+        image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt));
       } else if (band === 'above') {
         // The same as the raised ground from there.
         image.x = x;
@@ -1739,8 +1727,8 @@ export class MainScene extends Phaser.Scene {
   private sceneryAt(x: number): SceneryPiece[] {
     const halfWidth = PLAYER_BODY.width / 2;
     return this.scenery.filter(
-      ({ image, sideX, band }) =>
-        band === 'inside' && x + halfWidth > sideX && x - halfWidth < sideX + image.width,
+      ({ image, x: left, band }) =>
+        band === 'inside' && x + halfWidth > left && x - halfWidth < left + image.width,
     );
   }
 
@@ -2293,8 +2281,6 @@ export class MainScene extends Phaser.Scene {
   private createSceneryPiece(placement: SceneryPlacement): SceneryPiece {
     const piece: SceneryPiece = {
       ...placement,
-      sideX: placement.x,
-      ground: GROUND_ROW,
       zones: this.createSceneryBases(placement),
       shadow: this.createShadow(
         `shadow-${placement.frame}`,
@@ -2356,7 +2342,7 @@ export class MainScene extends Phaser.Scene {
     this.details = createLayer('details');
     this.ground = createLayer('ground');
     this.platforms = createLayer('platforms').setVisible(false);
-    this.raisedGround = createLayer('raised');
+    this.raisedGround = createLayer('raised').setVisible(false);
     if (WORLD.groundPatterns) {
       const [red, green, blue] = GROUND_PATTERN_COLOR;
       const height = (LEVEL_HEIGHT - GROUND_ROW) * TILE;
@@ -2382,10 +2368,10 @@ export class MainScene extends Phaser.Scene {
       const isRaised = top < GROUND_ROW;
       if (isRaised) {
         raisedGround.fill(GROUND_TILE, x, top, width, GROUND_ROW - top);
+        continue;
       }
-      const grassLayer = isRaised ? raisedGround : details;
       for (let column = x; column < x + width; column++) {
-        grassLayer.putTileAt(this.grassTile(column), column, top - 1);
+        details.putTileAt(this.grassTile(column), column, top - 1);
       }
     }
     this.addGroundPatterns(pits);
@@ -2395,17 +2381,11 @@ export class MainScene extends Phaser.Scene {
     ]);
     raisedGround.setCollision(GROUND_TILE);
 
-    // Rough edges on the sides of the pits and the raised areas.
+    // Rough edges on the sides of the pits.
     for (const { x, width } of pits) {
       for (let row = GROUND_ROW; row < LEVEL_HEIGHT; row++) {
         details.putTileAt(RIGHT_EDGE_TILE, x, row);
         details.putTileAt(LEFT_EDGE_TILE, x + width - 1, row);
-      }
-    }
-    for (const { x, width, top } of mounds) {
-      for (let row = top; row < GROUND_ROW; row++) {
-        raisedGround.putTileAt(LEFT_EDGE_TILE, x - 1, row);
-        raisedGround.putTileAt(RIGHT_EDGE_TILE, x + width, row);
       }
     }
 
@@ -2826,12 +2806,11 @@ export class MainScene extends Phaser.Scene {
       const isInTheWay = isSide
         ? piece.band === 'inside' && isBetween(piece.image.depth, this.player.depth)
         : laneAt(piece.floorY) === lane && isBetween(piece.floorY, feetY);
-      const left = isSide ? piece.sideX : piece.x;
       return (
         isInTheWay &&
         HIDING_SCENERY.includes(piece.frame) &&
         SCENERY_BASES[piece.frame].some(
-          (base) => x > left + base.x && x < left + base.x + base.width,
+          (base) => x > piece.x + base.x && x < piece.x + base.x + base.width,
         )
       );
     });
