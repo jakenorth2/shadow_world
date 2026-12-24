@@ -73,6 +73,13 @@ export interface World {
   }[];
   /** How many pieces of scenery to scatter over the top-down map. */
   sceneryCounts: Partial<Record<SceneryName, number>>;
+  /** Groups of houses with fences, if any: how many on a map, and how many houses in each. */
+  neighborhoods?: { count: Range; houses: Range };
+}
+
+interface Range {
+  min: number;
+  max: number;
 }
 
 /**
@@ -139,9 +146,11 @@ const COUNTRY: World = {
     crookedTree: 8,
     signpost: 8,
     cart: 8,
-    house: 7,
+    // Single houses, away from the neighborhoods.
+    house: 4,
     arch: 5,
   },
+  neighborhoods: { count: { min: 1, max: 2 }, houses: { min: 3, max: 4 } },
 };
 
 /** The weather in the mountains. Change these numbers for more snow or a stronger wind. */

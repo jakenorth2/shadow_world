@@ -29,6 +29,7 @@ import {
   type DebugMap,
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
+import { placeNeighborhoods } from '../levels/neighborhoods';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { FIXED_SCENERY, WORLD } from '../levels/worlds';
 import { GamepadKeys } from '../input/gamepadKeys';
@@ -2379,13 +2380,19 @@ export class MainScene extends Phaser.Scene {
     }
     if (!this.debugMap) {
       const terrain = [...this.pits, ...this.mounds, ...this.floaters];
+      const neighborhoods = placeNeighborhoods(
+        MAP_SIZE,
+        TILE,
+        terrain,
+        `${this.seed}/neighborhoods`,
+      ).flat();
       const placements = flipScenery(
-        scatterScenery(MAP_SIZE, TILE, terrain),
+        scatterScenery(MAP_SIZE, TILE, terrain, neighborhoods),
         `${this.seed}/flips`,
       );
-      this.scenery = placements.map((placement) => this.createSceneryPiece(placement));
+      this.scenery = [...placements, ...neighborhoods].map((placement) => this.createSceneryPiece(placement));
       seedRandom(`${this.seed}/fences`);
-      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements)) {
+      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements, neighborhoods)) {
         this.scenery.push(this.createSceneryPiece(placement));
       }
     }

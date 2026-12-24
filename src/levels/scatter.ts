@@ -18,6 +18,8 @@ const MAX_ATTEMPTS = 1000;
 /** Share of the fences that become a row, and the largest number of fences in a row. */
 const FENCE_ROW_CHANCE = 0.2;
 const FENCE_ROW_LENGTH = 3;
+/** Least distance from a single house to the houses of a neighborhood, in pixels. */
+const HOUSE_GAP = 200;
 /** Depth of the oval pits and mounds on the top-down map, compared to their width. */
 export const OVAL_FLATNESS = 0.5;
 /** Tiles at both ends of the level that stay flat. The player starts at the left end. */
@@ -53,7 +55,7 @@ const GRASS_CLUSTERS = [
   { isBright: true, count: 32, minTufts: 1, maxTufts: 9, minRadius: 25, maxRadius: 100 },
 ];
 
-interface Area {
+export interface Area {
   left: number;
   right: number;
   top: number;
@@ -180,17 +182,20 @@ export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]):
   return areas;
 }
 
-/** Scatters the scenery over a square map, clear of the pits, mounds and platforms. */
+/** Scatters the scenery over a square map, clear of the terrain and of the neighborhoods. */
 export function scatterScenery(
   mapSize: number,
   tileSize: number,
   terrain: TerrainPlacement[],
+  neighborhoods: SceneryPlacement[],
 ): SceneryPlacement[] {
   const placements: SceneryPlacement[] = [...FIXED_SCENERY];
   const occupied = [
     ...terrain.map((feature) => coverArea(feature, tileSize)),
     ...FIXED_SCENERY.map(coverPicture),
+    ...neighborhoods.map(coverPicture),
   ];
+  const homes = neighborhoods.filter(({ frame }) => frame === 'house').map(coverPicture);
   // Place the widest pieces first, while there is still plenty of room.
   const names = (Object.keys(WORLD.sceneryCounts) as SceneryName[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
@@ -203,7 +208,7 @@ export function scatterScenery(
         const x = randomInteger(0, mapSize - width);
         const floorY = randomInteger(height + GAP, mapSize - GAP);
         const area = coverPicture({ frame, x, floorY });
-        if (hasGap(area, occupied)) {
+        if (hasGap(area, occupied) && (frame !== 'house' || hasGap(area, homes, HOUSE_GAP))) {
           placements.push({ frame, x, floorY });
           occupied.push(area);
           break;
@@ -244,6 +249,7 @@ export function scatterFenceRows(
   tileSize: number,
   terrain: TerrainPlacement[],
   scenery: SceneryPlacement[],
+  neighborhoods: SceneryPlacement[],
 ): SceneryPlacement[] {
   const added: SceneryPlacement[] = [];
   const terrainAreas = terrain.map((feature) => coverArea(feature, tileSize));
@@ -253,7 +259,7 @@ export function scatterFenceRows(
       continue;
     }
     const length = randomInteger(2, FENCE_ROW_LENGTH);
-    const others = [...scenery, ...added].filter((piece) => piece !== first);
+    const others = [...scenery, ...neighborhoods, ...added].filter((piece) => piece !== first);
     const occupied = [...terrainAreas, ...others.map(coverPicture)];
     const row = [first];
     // Go on at the other end of the row where something is in the way.
@@ -335,24 +341,24 @@ export function scatterGrass(
 }
 
 /** Whether an area keeps its distance from all the others. */
-function hasGap(area: Area, others: Area[]): boolean {
+export function hasGap(area: Area, others: Area[], gap = GAP): boolean {
   return others.every(
     (other) =>
-      area.right + GAP <= other.left ||
-      other.right + GAP <= area.left ||
-      area.bottom + GAP <= other.top ||
-      other.bottom + GAP <= area.top,
+      area.right + gap <= other.left ||
+      other.right + gap <= area.left ||
+      area.bottom + gap <= other.top ||
+      other.bottom + gap <= area.top,
   );
 }
 
 /** The part of the top-down map that the picture of a piece of scenery covers, in pixels. */
-function coverPicture({ frame, x, floorY }: SceneryPlacement): Area {
+export function coverPicture({ frame, x, floorY }: SceneryPlacement): Area {
   const { width, height } = SCENERY_FRAMES[frame];
   return { left: x, right: x + width, top: floorY - height, bottom: floorY };
 }
 
 /** The part of the top-down map that a pit, a mound or a platform covers, in pixels. */
-function coverArea({ x, width, top, mapY }: TerrainPlacement, tileSize: number): Area {
+export function coverArea({ x, width, top, mapY }: TerrainPlacement, tileSize: number): Area {
   const halfDepth = (width * tileSize * OVAL_FLATNESS) / 2;
   // Something raised also covers some of the map behind it.
   const height = (GROUND_ROW - top) * tileSize;
