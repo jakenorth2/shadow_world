@@ -79,6 +79,7 @@ import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
+import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
@@ -342,6 +343,8 @@ interface SceneryPiece extends SceneryPlacement {
   shadow: Phaser.GameObjects.Image;
   /** Dirt that covers the flat bottom of the piece in the top-down view. */
   footing: Phaser.GameObjects.Image;
+  /** Dirt that hangs below a piece over a pit in the side view. */
+  hangingDirt?: Phaser.GameObjects.Image;
   zones: Phaser.GameObjects.Zone[];
   /** The one of the solid areas that the player can walk under. */
   archTop?: Phaser.GameObjects.Zone;
@@ -1134,6 +1137,7 @@ export class MainScene extends Phaser.Scene {
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
       feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
+    const pits = this.pits.filter(({ band }) => band === 'inside');
     const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
       piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
@@ -1144,6 +1148,7 @@ export class MainScene extends Phaser.Scene {
         mounds.filter(({ mapY }) => mapY <= piece.floorY),
       );
       Object.assign(piece, findSideSpot(piece.frame, piece.x, areas, TILE));
+      this.updateHangingDirt(piece, pits);
     }
     // A platform that scenery would cover leaves the side view through the top of the window.
     for (const platform of this.floaters) {
@@ -1152,6 +1157,43 @@ export class MainScene extends Phaser.Scene {
       }
     }
     this.buildGround();
+  }
+
+  /** Gives a piece of scenery some dirt below, if the piece stands over a pit in the side view. */
+  private updateHangingDirt(piece: SceneryPiece, pits: Pit[]): void {
+    const { frame, sideX, floorY } = piece;
+    const contacts = this.findContacts(frame);
+    const isOverPit =
+      piece.band === 'inside' &&
+      pits.some((pit) =>
+        contacts.some(
+          ({ x, width }) =>
+            sideX + x < (pit.x + pit.width) * TILE && sideX + x + width > pit.x * TILE,
+        ),
+      );
+    if (!isOverPit) {
+      this.removeHangingDirt(piece);
+      return;
+    }
+    if (piece.hangingDirt) {
+      return;
+    }
+    const { side, top, bottom } = HANGING_ROOM;
+    const key = `hanging-dirt-${frame}-${piece.x}-${floorY}`;
+    const width = SCENERY_FRAMES[frame].width + 2 * side;
+    const texture = this.textures.createCanvas(key, width, top + bottom)!;
+    drawHangingDirt(texture.getContext(), contacts, piece.x * MAP_SIZE + floorY);
+    texture.refresh();
+    piece.hangingDirt = this.add.image(0, 0, key).setOrigin(0, top / (top + bottom));
+  }
+
+  private removeHangingDirt(piece: SceneryPiece): void {
+    if (piece.hangingDirt) {
+      const { texture } = piece.hangingDirt;
+      piece.hangingDirt.destroy();
+      piece.hangingDirt = undefined;
+      this.textures.remove(texture);
+    }
   }
 
   /** Whether scenery that stands nearer than a platform would overlap the platform in the side view. */
@@ -1334,6 +1376,12 @@ export class MainScene extends Phaser.Scene {
         .setAlpha(Math.min(alpha, tilt))
         .setDepth(image.depth + (frame === 'bonfire' ? -0.0003 : 0.0002))
         .setVisible(tilt > 0);
+      // The ground of the side view covers the dirt beside the pit.
+      piece.hangingDirt
+        ?.setPosition(image.x - HANGING_ROOM.side, image.y)
+        .setAlpha(1 - tilt)
+        .setDepth(image.depth + 0.0003)
+        .setVisible(tilt < 1);
       piece.fire?.follow(image, tilt);
     }
     this.hint.setAlpha(1 - tilt);
@@ -2503,6 +2551,7 @@ export class MainScene extends Phaser.Scene {
       shadow.destroy();
     }
     for (const piece of scenery) {
+      this.removeHangingDirt(piece);
       for (const part of [piece.image, piece.shadow, piece.footing, piece.fire, ...piece.zones]) {
         part?.destroy();
       }
