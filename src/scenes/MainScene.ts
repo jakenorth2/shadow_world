@@ -1218,7 +1218,7 @@ export class MainScene extends Phaser.Scene {
       piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
       this.updateHangingDirt(piece, pits);
     }
-    // A platform that scenery would cover leaves the side view through the top of the window.
+    // A platform whose top scenery would cover leaves the side view through the top of the window.
     for (const platform of this.floaters) {
       if (platform.band === 'inside' && this.isCoveredInSideView(platform)) {
         platform.band = 'above';
@@ -1264,8 +1264,11 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Whether scenery that stands nearer than a platform would overlap the platform in the side view. */
-  private isCoveredInSideView({ x, width, top, mapY, shape }: Platform): boolean {
+  /**
+   * Whether scenery that stands nearer than a platform would cover the top of the platform in the side
+   * view, where the player stands. Lower scenery may stand in front of the platform.
+   */
+  private isCoveredInSideView({ x, width, top, mapY }: Platform): boolean {
     // The platforms in pits always stay, because the player needs them to get across.
     if (top === GROUND_ROW - 1) {
       return false;
@@ -1276,7 +1279,7 @@ export class MainScene extends Phaser.Scene {
         floorY > mapY &&
         left < (x + width) * TILE &&
         left + image.width > x * TILE &&
-        GROUND_ROW * TILE - image.height < top * TILE + shape.drop,
+        GROUND_ROW * TILE - image.height < top * TILE,
     );
   }
 
