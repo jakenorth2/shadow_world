@@ -182,6 +182,12 @@ export class Fire {
     ).setOrigin(0.5, 1);
   }
 
+  destroy(): void {
+    for (const sprite of [this.flame, this.halo, this.groundLight]) {
+      sprite.destroy();
+    }
+  }
+
   /** Moves the fire along with the logs. The light only falls on the ground when seen from above. */
   follow(logs: Phaser.GameObjects.Image, tilt: number): void {
     const x = logs.x + (logs.width * logs.scaleX) / 2;

@@ -15,6 +15,19 @@ import {
   type SceneryName,
   type GroundArea,
 } from '../levels/level1';
+import {
+  addDebugItem,
+  createDebugItem,
+  debugItemKey,
+  expandDebugItem,
+  isDebugMap,
+  isNewer,
+  loadDebugMap,
+  parseDebugMap,
+  saveDebugMap,
+  type DebugItem,
+  type DebugMap,
+} from '../levels/debugMap';
 import { readMapSeed } from '../levels/mapSeed';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { GamepadKeys } from '../input/gamepadKeys';
@@ -62,6 +75,7 @@ import {
 } from './palette';
 import { Fire, drawLogs } from './bonfire';
 import { createBoards, createHorizontalBoards } from './createBoards';
+import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
@@ -290,12 +304,17 @@ type View = 'side' | 'changing' | 'topDown' | 'falling';
 /** Where something on the map is, compared to the band of the map that the side view shows. */
 type Band = 'above' | 'inside' | 'below';
 
-interface Pit extends TerrainPlacement {
+interface Terrain extends TerrainPlacement {
   image: Phaser.GameObjects.Image;
   band: Band;
 }
 
-interface Mound extends Pit {
+interface Pit extends Terrain {
+  /** The far wall of the pit in the side view. */
+  wall: Phaser.GameObjects.Image;
+}
+
+interface Mound extends Terrain {
   shape: MoundShape;
   texture: Phaser.Textures.CanvasTexture;
   /** Camera tilt that the picture was last drawn for. */
@@ -326,10 +345,23 @@ interface SceneryPiece extends SceneryPlacement {
   zones: Phaser.GameObjects.Zone[];
   /** The one of the solid areas that the player can walk under. */
   archTop?: Phaser.GameObjects.Zone;
+  /** The flame and the light of a bonfire. */
+  fire?: Fire;
   /** How far the solid base reaches back from `floorY`. */
   baseDepth: number;
   band: Band;
 }
+
+/** The parts of the game that belong to one item on a debug map. */
+interface DebugPieces {
+  item: DebugItem;
+  pits: Pit[];
+  mounds: Mound[];
+  floaters: Platform[];
+  scenery: SceneryPiece[];
+}
+
+const MAP_SIZES = { mapSize: MAP_SIZE, laneHeight: LANE_HEIGHT, tileSize: TILE };
 
 /**
  * The world is a square map seen from above. The side view shows one band of the map, as high as
@@ -357,12 +389,9 @@ export class MainScene extends Phaser.Scene {
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
   private scenery: SceneryPiece[] = [];
-  private fire!: Fire;
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
-  /** The far wall of each pit in the side view, in the same order as the pits. */
-  private pitWalls: Phaser.GameObjects.Image[] = [];
   private mounds: Mound[] = [];
   private floaters: Platform[] = [];
   /** Grass on the top-down floor. A blitter draws many small pictures at once. */
@@ -382,7 +411,16 @@ export class MainScene extends Phaser.Scene {
   /** Everything that only debug mode shows. */
   private debugLayer!: Phaser.GameObjects.Layer;
   private debugText!: Phaser.GameObjects.Text;
+  /** Why the friend looks the way the friend does in the side view, for debug mode. */
+  private friendNote = '';
   private seed = '';
+  /** What the players have placed, if this is a debug map. */
+  private debugMap?: DebugMap;
+  private debugMenu?: DebugMenu;
+  /** Everything from the debug map that exists in the game, by the key of the item. */
+  private debugPieces = new Map<string, DebugPieces>();
+  /** How far the bumps of the ground stick out from the edge tile, for each of its rows. */
+  private bumps: number[] = [];
   /** Current camera tilt from 0 (side) to 1 (top-down). */
   private tilt = 0;
   /** Height above the flat ground at the start and the end of a change of the view. */
@@ -459,6 +497,7 @@ export class MainScene extends Phaser.Scene {
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
     const seed = readMapSeed();
     this.seed = seed;
+    this.debugMap = isDebugMap(seed) ? loadDebugMap(seed, MAP_SIZES) : undefined;
     this.createBackgrounds();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
@@ -493,10 +532,14 @@ export class MainScene extends Phaser.Scene {
     this.applyTilt(0);
     this.startView('side');
     this.connectFriend();
+    if (this.debugMap) {
+      this.startDebugMap();
+    }
   }
 
   update(time: number, delta: number): void {
     this.updateGamepad();
+    this.updateDebugMap();
     // The legs keep up with the speed.
     this.player.anims.timeScale = this.moveSpeed / WALK_SPEED;
     if (this.view === 'side') {
@@ -535,13 +578,19 @@ export class MainScene extends Phaser.Scene {
     changeView.on('down', () => this.changeView());
     keyboard.addKey('ONE').on('down', () => this.changeView());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
+    this.updateHint();
+  }
+
+  private updateHint(): void {
+    const lines = this.gamepad.isConnected ? HINTS.gamepad : HINTS.keyboard;
+    this.hint.setText(this.debugMap ? [...lines, 'Right click, from above: place things'] : lines);
   }
 
   private updateGamepad(): void {
     const wasConnected = this.gamepad.isConnected;
     this.gamepad.update();
     if (this.gamepad.isConnected !== wasConnected) {
-      this.hint.setText(this.gamepad.isConnected ? HINTS.gamepad : HINTS.keyboard);
+      this.updateHint();
     }
   }
 
@@ -880,6 +929,7 @@ export class MainScene extends Phaser.Scene {
     }
     const target = this.view === 'side' ? 'topDown' : 'side';
     this.view = 'changing';
+    this.debugMenu?.close();
     this.stopDash();
     this.player.setVelocity(0, 0);
     this.player.body.enable = false;
@@ -1151,8 +1201,8 @@ export class MainScene extends Phaser.Scene {
       layer.setVisible(tilt < 1);
     }
     // The far walls of the pits leave together with the ground, while the pits open up on the floor.
-    for (const [index, { band }] of this.pits.entries()) {
-      this.pitWalls[index]
+    for (const { wall, band } of this.pits) {
+      wall
         .setY(cameraTop + GROUND_ROW * TILE + slide)
         .setAlpha(1 - tilt)
         .setVisible(band === 'inside' && tilt < 1);
@@ -1235,7 +1285,8 @@ export class MainScene extends Phaser.Scene {
 
     const windowBottom = this.bandTop + LEVEL_PIXEL_HEIGHT;
     const shade = Math.round(tilt * SCENERY_SHADES);
-    for (const { frame, image, shadow, footing, x, floorY, sideX, ground, band } of this.scenery) {
+    for (const piece of this.scenery) {
+      const { frame, image, shadow, footing, x, floorY, sideX, ground, band } = piece;
       image.setTexture(`scenery-${shade}`, frame);
       let depth = DEPTH.standing;
       let scale = 1;
@@ -1283,9 +1334,7 @@ export class MainScene extends Phaser.Scene {
         .setAlpha(Math.min(alpha, tilt))
         .setDepth(image.depth + (frame === 'bonfire' ? -0.0003 : 0.0002))
         .setVisible(tilt > 0);
-      if (frame === 'bonfire') {
-        this.fire.follow(image, tilt);
-      }
+      piece.fire?.follow(image, tilt);
     }
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
@@ -1616,7 +1665,7 @@ export class MainScene extends Phaser.Scene {
     const tileset = this.textures.getFrame('tileset');
     const tileX = (LEFT_EDGE_TILE % TILESET_COLUMNS) * TILE;
     const tileY = Math.floor(LEFT_EDGE_TILE / TILESET_COLUMNS) * TILE;
-    const bumps = Array.from({ length: TILE }, (_, row) => {
+    this.bumps = Array.from({ length: TILE }, (_, row) => {
       let size = 0;
       for (let column = 0; column < TILE; column++) {
         size += Number(this.isPixelVisible(tileset, tileX + column, tileY + row));
@@ -1626,18 +1675,17 @@ export class MainScene extends Phaser.Scene {
 
     for (const { width } of PIT_COUNTS) {
       if (!this.textures.exists(`pit-${width}`)) {
-        this.createPitTexture(`pit-${width}`, width * TILE, bumps);
+        this.createPitTexture(`pit-${width}`, width * TILE, this.bumps);
       }
     }
+    this.createPitWallTexture();
+    if (this.debugMap) {
+      return;
+    }
     const terrain = scatterTerrain(MAP_SIZE, LANE_HEIGHT, TILE);
-    this.pits = terrain.pits.map((placement) => {
-      const { x, width, mapY } = placement;
-      const image = this.add.image((x + width / 2) * TILE, mapY, `pit-${width}`);
-      return { ...placement, image: image.setDepth(DEPTH.pits), band: 'inside' };
-    });
-    this.createPitWalls();
+    this.pits = terrain.pits.map((placement) => this.createPit(placement));
     this.mounds = terrain.mounds.map((placement, index) =>
-      this.createMound(placement, `mound-${index}`, bumps),
+      this.createMound(placement, `mound-${index}`),
     );
     this.floaters = scatterPlatforms(
       MAP_SIZE,
@@ -1650,6 +1698,19 @@ export class MainScene extends Phaser.Scene {
       const earlier = all.slice(0, index).filter(({ type }) => type === placement.type);
       return this.createFloater(placement, `platform-${index}`, earlier.length % 2 === 0);
     });
+  }
+
+  private createPit(placement: TerrainPlacement): Pit {
+    const { x, width, mapY } = placement;
+    const middle = (x + width / 2) * TILE;
+    const image = this.add.image(middle, mapY, `pit-${width}`).setDepth(DEPTH.pits);
+    const wall = this.add
+      .image(middle, 0, 'pit-wall')
+      .setOrigin(0.5, 0)
+      // A little wider than the pit, to fill the gaps in the rough edges of the ground.
+      .setDisplaySize((width + 1) * TILE, LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE)
+      .setDepth(DEPTH.pits);
+    return { ...placement, image, wall, band: 'inside' };
   }
 
   /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
@@ -1690,6 +1751,9 @@ export class MainScene extends Phaser.Scene {
       texture.refresh();
     }
 
+    if (this.debugMap) {
+      return;
+    }
     this.tufts = scatterGrass(MAP_SIZE, TILE, [...this.pits, ...this.mounds]).map(
       ({ x, footY, isBright }) => {
         const frame = randomInteger(0, GRASS_TILES.length - 1);
@@ -1715,8 +1779,8 @@ export class MainScene extends Phaser.Scene {
       .setVisible(false);
   }
 
-  /** Creates the far walls of the pits for the side view, in the same colors as the pits in the top-down view. */
-  private createPitWalls(): void {
+  /** Draws the far wall of a pit for the side view, in the same colors as the pits in the top-down view. */
+  private createPitWallTexture(): void {
     const key = 'pit-wall';
     const height = LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE;
     if (!this.textures.exists(key)) {
@@ -1729,17 +1793,9 @@ export class MainScene extends Phaser.Scene {
       }
       texture.refresh();
     }
-    this.pitWalls = this.pits.map(({ image, width }) =>
-      this.add
-        .image(image.x, 0, key)
-        .setOrigin(0.5, 0)
-        // A little wider than the pit, to fill the gaps in the rough edges of the ground.
-        .setDisplaySize((width + 1) * TILE, height)
-        .setDepth(DEPTH.pits),
-    );
   }
 
-  private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
+  private createMound(placement: TerrainPlacement, key: string): Mound {
     const { x, width, top, mapY } = placement;
     // Every mound gets at least one gap, away from the ends where the edge is hard to see.
     const firstGap = randomInteger(1, width - 2);
@@ -1802,7 +1858,7 @@ export class MainScene extends Phaser.Scene {
       wallSpecks,
       dirtTexture: createDirtTexture(size.width, size.height),
       footShade: createFootShade(sizes.width),
-      bumps,
+      bumps: this.bumps,
       hasGrass: this.grassFrom(x),
     };
 
@@ -2008,11 +2064,24 @@ export class MainScene extends Phaser.Scene {
         this.createSceneryTexture(`scenery-${shade}`, shade / SCENERY_SHADES);
       }
     }
-    this.scenery = scatterScenery(MAP_SIZE, TILE, [
-      ...this.pits,
-      ...this.mounds,
-      ...this.floaters,
-    ]).map((placement) => ({
+    if (!this.debugMap) {
+      const terrain = [...this.pits, ...this.mounds, ...this.floaters];
+      this.scenery = scatterScenery(MAP_SIZE, TILE, terrain).map((placement) =>
+        this.createSceneryPiece(placement),
+      );
+    }
+    this.bases = this.scenery.flatMap(({ zones }) => zones);
+
+    this.hint = this.add.text(16, 16, '', {
+      fontFamily: 'monospace',
+      fontSize: '10px',
+      color: '#3b1c12',
+    });
+    this.hint.setDepth(DEPTH.standing);
+  }
+
+  private createSceneryPiece(placement: SceneryPlacement): SceneryPiece {
+    const piece: SceneryPiece = {
       ...placement,
       sideX: placement.x,
       ground: GROUND_ROW,
@@ -2034,21 +2103,16 @@ export class MainScene extends Phaser.Scene {
       image: this.add.image(placement.x, placement.floorY, 'scenery-0', placement.frame).setOrigin(0, 1),
       baseDepth: Math.max(...SCENERY_BASES[placement.frame].map(({ depth }) => depth)),
       band: 'inside',
-    }));
-    for (const piece of this.scenery.filter(({ frame }) => frame === 'arch')) {
+    };
+    if (piece.frame === 'arch') {
       const { x, width, depth } = ARCH_TOP;
       piece.archTop = this.createSolidZone(piece.x + x, piece.floorY - depth, width, depth);
       piece.zones.push(piece.archTop);
     }
-    this.bases = this.scenery.flatMap(({ zones }) => zones);
-    this.fire = new Fire(this, DEPTH.groundLight);
-
-    this.hint = this.add.text(16, 16, HINTS.keyboard, {
-      fontFamily: 'monospace',
-      fontSize: '10px',
-      color: '#3b1c12',
-    });
-    this.hint.setDepth(DEPTH.standing);
+    if (piece.frame === 'bonfire') {
+      piece.fire = new Fire(this, DEPTH.groundLight);
+    }
+    return piece;
   }
 
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
@@ -2262,8 +2326,9 @@ export class MainScene extends Phaser.Scene {
           }
           this.friendMotion.add(state, performance.now());
         }
+        this.receiveDebugMap(message);
       },
-      getMessage: () => this.describePlayer(),
+      getMessage: () => ({ ...this.describePlayer(), debugMap: this.debugMap }),
     });
     this.events.on('postupdate', this.updateFriend, this);
     this.events.once('shutdown', () => {
@@ -2277,13 +2342,197 @@ export class MainScene extends Phaser.Scene {
     if (status !== this.connectionStatus) {
       const text = wasConnected && status !== 'full' ? 'Your friend has left' : NOTICES[status];
       if (text) {
-        this.tweens.killTweensOf(this.notice);
-        this.notice.setText(text).setAlpha(1);
-        this.tweens.add({ targets: this.notice, alpha: 0, delay: NOTICE_TIME, duration: 500 });
+        this.showNotice(text);
       }
     }
     this.connectionStatus = status;
     this.friendMotion.clear();
+  }
+
+  private showNotice(text: string): void {
+    this.tweens.killTweensOf(this.notice);
+    this.notice.setText(text).setAlpha(1);
+    this.tweens.add({ targets: this.notice, alpha: 0, delay: NOTICE_TIME, duration: 500 });
+  }
+
+  /** Lets the player place things on the map with a right click. */
+  private startDebugMap(): void {
+    this.debugLayer.setVisible(true);
+    const menu = new DebugMenu();
+    this.debugMenu = menu;
+    const { canvas } = this.game;
+    const openMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      if (this.view !== 'topDown') {
+        this.showNotice('Change to the view from above to place things');
+        return;
+      }
+      const area = canvas.getBoundingClientRect();
+      const { scrollX, scrollY } = this.cameras.main;
+      const x = scrollX + ((event.clientX - area.left) / area.width) * this.scale.width;
+      const y = scrollY + ((event.clientY - area.top) / area.height) * this.scale.height;
+      const item = this.debugItemAt(x, y);
+      menu.open(event.clientX, event.clientY, {
+        onPlace: (kind) => this.placeDebugItem(kind, x, y),
+        removable: item && {
+          label: item.kind.replace('/', ', ').toLowerCase(),
+          onRemove: () =>
+            this.changeDebugMap((items) =>
+              items.filter((other) => debugItemKey(other) !== debugItemKey(item)),
+            ),
+        },
+        onClear: () => this.changeDebugMap(() => []),
+      });
+    };
+    canvas.addEventListener('contextmenu', openMenu);
+    this.events.once('shutdown', () => {
+      canvas.removeEventListener('contextmenu', openMenu);
+      menu.destroy();
+      this.debugPieces.clear();
+    });
+  }
+
+  /** The item whose picture is on top at a point on the top-down map. */
+  private debugItemAt(x: number, y: number): DebugItem | undefined {
+    const hits = [...this.debugPieces.values()].flatMap(({ item, ...pieces }) => [
+      ...pieces.pits
+        .filter((pit) => this.isInsidePit(pit, x, y))
+        .map(({ image }) => ({ item, depth: image.depth })),
+      ...[...pieces.mounds, ...pieces.floaters, ...pieces.scenery]
+        .filter(({ image }) => image.getBounds().contains(x, y))
+        .map(({ image }) => ({ item, depth: image.depth })),
+    ]);
+    return hits.sort((a, b) => b.depth - a.depth)[0]?.item;
+  }
+
+  private placeDebugItem(kind: string, x: number, y: number): void {
+    const item = createDebugItem(kind, x, y, MAP_SIZES);
+    const items = addDebugItem(this.debugMap!.items, item, MAP_SIZES);
+    if (items) {
+      this.changeDebugMap(() => items);
+    } else {
+      this.showNotice('No room here in this lane');
+    }
+  }
+
+  private changeDebugMap(change: (items: DebugItem[]) => DebugItem[]): void {
+    const { revision, items } = this.debugMap!;
+    // The newest change wins, also after a player was away.
+    this.debugMap = { revision: Math.max(Date.now(), revision + 1), items: change(items) };
+    saveDebugMap(this.seed, this.debugMap);
+  }
+
+  /** Takes over the map of the friend, if that map is newer. */
+  private receiveDebugMap(message: unknown): void {
+    if (!this.debugMap || typeof message !== 'object' || message === null) {
+      return;
+    }
+    const { debugMap } = message as { debugMap?: Partial<DebugMap> };
+    // Most messages bring the map that is already here.
+    if (!debugMap || !(debugMap.revision! >= this.debugMap.revision)) {
+      return;
+    }
+    const map = parseDebugMap(debugMap, MAP_SIZES);
+    if (map && isNewer(map, this.debugMap)) {
+      this.debugMap = map;
+      saveDebugMap(this.seed, map);
+    }
+  }
+
+  /** Adds and removes parts of the game until everything is as the debug map says. */
+  private updateDebugMap(): void {
+    // Everything has to stay in place while the camera or the player is on the way.
+    if (!this.debugMap || this.view === 'changing' || this.view === 'falling') {
+      return;
+    }
+    const items = new Map(this.debugMap.items.map((item) => [debugItemKey(item), item]));
+    const removed = [...this.debugPieces].filter(([key]) => !items.has(key));
+    const added = [...items].filter(([key]) => !this.debugPieces.has(key));
+    if (removed.length === 0 && added.length === 0) {
+      return;
+    }
+    for (const [key, pieces] of removed) {
+      this.removeDebugPieces(pieces);
+      this.debugPieces.delete(key);
+    }
+    for (const [key, item] of added) {
+      // The same item gets the same random details for both players.
+      seedRandom(key);
+      const { pits, mounds, platforms, scenery } = expandDebugItem(item);
+      this.debugPieces.set(key, {
+        item,
+        pits: pits.map((placement) => this.createPit(placement)),
+        mounds: mounds.map((placement) => this.createMound(placement, `debug-${key}`)),
+        floaters: platforms.map((placement) =>
+          this.createFloater(placement, `debug-${key}`, random() < 0.5),
+        ),
+        scenery: scenery.map((placement) => this.createSceneryPiece(placement)),
+      });
+    }
+
+    const all = [...this.debugPieces.values()];
+    this.pits = all.flatMap(({ pits }) => pits);
+    this.mounds = all.flatMap(({ mounds }) => mounds);
+    this.floaters = all.flatMap(({ floaters }) => floaters);
+    this.scenery = all.flatMap(({ scenery }) => scenery);
+    // The collider keeps looking at the same list.
+    this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
+    this.selectLane(laneAt(this.laneTop));
+    const { x, y, width, height } = this.cameras.main.getBounds();
+    this.applyTilt(this.tilt);
+    this.cameras.main.setBounds(x, y, width, height);
+    if (added.length > 0) {
+      this.makeRoomForPlayer();
+    }
+  }
+
+  private removeDebugPieces({ pits, mounds, floaters, scenery }: DebugPieces): void {
+    for (const { image, wall } of pits) {
+      image.destroy();
+      wall.destroy();
+    }
+    for (const ledge of [...mounds, ...floaters]) {
+      ledge.image.destroy();
+      this.textures.remove(ledge.texture);
+      if (this.standingOn === ledge) {
+        this.standingOn = undefined;
+      }
+    }
+    for (const { shadow } of floaters) {
+      shadow.destroy();
+    }
+    for (const piece of scenery) {
+      for (const part of [piece.image, piece.shadow, piece.footing, piece.fire, ...piece.zones]) {
+        part?.destroy();
+      }
+      if (this.crossing === piece) {
+        this.crossing = undefined;
+      }
+    }
+  }
+
+  /** Moves the player away from something new that has appeared on top of the player. */
+  private makeRoomForPlayer(): void {
+    const { x, y, body } = this.player;
+    if (this.view === 'topDown') {
+      const feetY = y + FEET_OFFSET;
+      if (this.height === 0 && !this.isFloorFree(x, feetY)) {
+        const spot = this.findFreeFloor(x, feetY, 4);
+        body.reset(spot.x, spot.y);
+      }
+      return;
+    }
+    const tops = this.groundAreas
+      .filter(
+        (area) =>
+          x + PLAYER_BODY.width / 2 > area.x * TILE &&
+          x - PLAYER_BODY.width / 2 < (area.x + area.width) * TILE,
+      )
+      .map(({ top }) => this.bandTop + top * TILE - FEET_OFFSET);
+    const highest = Math.min(...tops);
+    if (tops.length > 0 && y > highest) {
+      body.reset(x, highest);
+    }
   }
 
   /** Changes the cape in every picture of the player. */
@@ -2423,9 +2672,14 @@ export class MainScene extends Phaser.Scene {
 
   /** Draws the friend in the view of this game, whatever view the friend is in. */
   private updateFriend(): void {
-    this.debugText.setText(
-      `map ${this.seed} | lane ${laneAt(this.view === 'side' ? this.laneTop : this.player.y + FEET_OFFSET) + 1} | friend: ${this.connectionStatus}`,
-    );
+    const ownY = this.view === 'side' ? this.mapFeetY : this.player.y + FEET_OFFSET;
+    const ownLane = laneAt(this.view === 'side' ? this.laneTop : ownY) + 1;
+    this.debugText.setText([
+      `map ${this.seed} | friend: ${this.connectionStatus}`,
+      `you: lane ${ownLane}, y ${Math.round(ownY)}${this.behindScenery ? ', behind scenery' : ''}`,
+      this.friendNote,
+    ]);
+    this.friendNote = '';
     const state = this.friendMotion.at(performance.now());
     if (!state) {
       this.friend.hide();
@@ -2485,11 +2739,16 @@ export class MainScene extends Phaser.Scene {
       state.isInSideView || ledge || isInOtherLane ? 1 : this.pitDetourScale(x, feetY);
     const sideScale = (isInOtherLane ? 1 : state.size) * this.friendSideScale * detour;
     let visibility = 1;
+    let reason = 'same lane';
     if (isInOtherLane) {
       const isFalling = state.size < 1 || height < -4;
       const isCovered = side === 'north' ? state.isCoveredFromSouth : state.isCoveredFromNorth;
       const isInSight = lanesAway <= OTHER_LANE_LOOKS.length && !isFalling && !isCovered;
       visibility = isInSight ? look.alpha : 0;
+      reason = `${lanesAway} to the ${side}`;
+      if (lanesAway <= OTHER_LANE_LOOKS.length && !isInSight) {
+        reason += isFalling ? ', falling' : ', covered';
+      }
     }
     const fadeStep = delta / FRIEND_FADE_TIME;
     this.friendSideAlpha += Phaser.Math.Clamp(
@@ -2519,9 +2778,14 @@ export class MainScene extends Phaser.Scene {
         !state.isInFront &&
         [...this.sceneryAt(x), ...platforms].some(({ image }) => image.depth > depth);
       depth = isBehind ? depth : DEPTH.sidePlayer - 0.01;
+      reason += isBehind ? ', behind' : '';
     } else if (tilt < 1 && sortY > this.bandTop + NEAR_SCENERY_TOP) {
       depth += DEPTH.nearScenery - DEPTH.standing;
     }
+    this.friendNote =
+      `friend: lane ${state.lane + 1}, y ${Math.round(feetY)}, ` +
+      `${state.isInSideView ? 'side view' : 'from above'}, ${reason}, ` +
+      `${Math.round(this.friendSideAlpha * 100)}%`;
     const pose = tilt < 1 && isInOtherLane ? this.otherLanePose(state) : state;
     this.friendLastPlace = { x, feetY };
     this.friend.show({ ...state, ...pose }, {

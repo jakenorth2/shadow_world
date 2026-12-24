@@ -27,6 +27,13 @@ Two players who open the same address, including the `?map=...` part, are on the
 other. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
 helps the browsers to find each other, so both computers need internet access.
 
+## Debug map
+
+An address with `?map=debug`, or with any name that starts with `debug-`, opens an empty map. In the view
+from above, a right click opens a menu that places pits, raised ground, platforms and scenery, or removes
+them. Both players can change the map, and the browser remembers the map. The `B` key shows or hides the
+lanes and the facts about both players. The last fact says how visible the friend is in the side view.
+
 ## Controls
 
 | Action | Keyboard | Controller, such as the Backbone |
