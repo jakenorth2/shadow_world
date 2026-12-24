@@ -29,7 +29,7 @@ const TERRAIN_GAP = 2;
 const PLATFORM_GAP = 1;
 
 type ItemType =
-  | { pit: number }
+  | { pit: number; isEmpty?: boolean }
   | { mound: { width: number; rows: number } }
   | { platform: PlatformType; rows: number }
   | { scenery: SceneryName };
@@ -50,6 +50,8 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       { label: 'medium', type: { pit: 4 } },
       { label: 'large', type: { pit: 6 } },
       { label: 'huge', type: { pit: 8 } },
+      { label: 'large, empty', type: { pit: 6, isEmpty: true } },
+      { label: 'huge, empty', type: { pit: 8, isEmpty: true } },
     ],
   },
   {
@@ -117,7 +119,7 @@ export const isDebugMap = (seed: string): boolean => DEBUG_MAP.test(seed);
 /** Two items never have the same key, because they would overlap. */
 export const debugItemKey = ({ kind, x, y }: DebugItem): string => `${kind}@${x},${y}`;
 
-/** What one item puts on the map. A wide pit comes with the platform that it always has. */
+/** What one item puts on the map. A wide pit comes with its usual platform, unless the pit is empty. */
 export function expandDebugItem({ kind, x, y }: DebugItem): {
   pits: TerrainPlacement[];
   mounds: TerrainPlacement[];
@@ -143,7 +145,7 @@ export function expandDebugItem({ kind, x, y }: DebugItem): {
     const { width, rows } = type.mound;
     return { ...parts, mounds: [{ x, width, top: GROUND_ROW - rows, mapY: y }] };
   }
-  const island = WORLD.pitPlatforms[type.pit];
+  const island = type.isEmpty ? undefined : WORLD.pitPlatforms[type.pit];
   return {
     ...parts,
     pits: [{ x, width: type.pit, top: GROUND_ROW, mapY: y }],
