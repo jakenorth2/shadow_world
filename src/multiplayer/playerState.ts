@@ -1,5 +1,5 @@
 /** Animations of the player. Each one has a sprite sheet with some frames. */
-export const ANIMATION_FRAMES = { idle: 2, walk: 6, jump: 1 } as const;
+export const ANIMATION_FRAMES = { idle: 2, walk: 6, jump: 1, sit: 2 } as const;
 export type PlayerAnimation = keyof typeof ANIMATION_FRAMES;
 
 /**

@@ -3,7 +3,7 @@ import type { PlayerState } from '../multiplayer/playerState';
 import { BLUE_CAPE_COLOR, type Color } from './palette';
 
 /** The red of the cape in the artwork. */
-const CAPE_COLOR: Color = [229, 28, 35];
+export const CAPE_COLOR: Color = [229, 28, 35];
 
 /** Name of the sprite sheet of an animation, with the red or the blue cape. */
 export const playerTextureKey = (animation: string, isBlue: boolean) =>

@@ -86,6 +86,7 @@ import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
+import { createSittingTexture } from './sitting';
 import { Snow } from './snow';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
@@ -128,7 +129,11 @@ const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
   { key: 'walk', frameRate: 12 },
   { key: 'jump', frameRate: 1 },
+  // Much slower than the breathing of the standing player. The game draws these pictures.
+  { key: 'sit', frameRate: 1.25 },
 ];
+/** How long the player stands still before the player sits down, in seconds. */
+const SIT_DOWN_TIME = 15;
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -495,6 +500,8 @@ export class MainScene extends Phaser.Scene {
   private crossing?: SceneryPiece;
   private sceneryCollider!: Phaser.Physics.Arcade.Collider;
   private view: View = 'side';
+  /** How long the player has been standing still, in seconds. */
+  private stillTime = 0;
   private lastOnGround = -Infinity;
   private lastJumpPress = -Infinity;
   /** Direction of the current dash, if any. */
@@ -519,7 +526,7 @@ export class MainScene extends Phaser.Scene {
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
 
-    for (const { key } of PLAYER_ANIMATIONS) {
+    for (const { key } of PLAYER_ANIMATIONS.filter((animation) => animation.key !== 'sit')) {
       this.load.spritesheet(
         `player-${key}`,
         `assets/Player/Sprite Sheet/player_${key}.png`,
@@ -530,6 +537,7 @@ export class MainScene extends Phaser.Scene {
 
   create(): void {
     this.behindScenery = false;
+    this.stillTime = 0;
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
     const seed = readMapSeed();
     this.seed = seed;
@@ -781,9 +789,10 @@ export class MainScene extends Phaser.Scene {
     }
 
     if (!onGround || body.velocity.y < 0 || this.dash) {
+      this.stillTime = 0;
       this.player.play('jump', true);
     } else {
-      this.player.play(direction !== 0 ? 'walk' : 'idle', true);
+      this.playOnGround(direction !== 0, seconds);
     }
 
     // Once the player has walked out into full view, the player passes in front of the scenery.
@@ -798,6 +807,13 @@ export class MainScene extends Phaser.Scene {
     if (this.player.y > this.bandTop + LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
       this.respawn();
     }
+  }
+
+  /** Shows the player walking, standing, or sitting after standing still for a while. */
+  private playOnGround(isWalking: boolean, seconds: number): void {
+    this.stillTime = isWalking ? 0 : this.stillTime + seconds;
+    const stillPose = this.stillTime >= SIT_DOWN_TIME ? 'sit' : 'idle';
+    this.player.play(isWalking ? 'walk' : stillPose, true);
   }
 
   private updateTopDownView(time: number, seconds: number): void {
@@ -818,9 +834,10 @@ export class MainScene extends Phaser.Scene {
     this.updateCrossing();
     const inAir = this.updateTopDownJump(time, seconds);
     if (inAir || this.dash) {
+      this.stillTime = 0;
       this.player.play('jump', true);
     } else {
-      this.player.play(x !== 0 || y !== 0 ? 'walk' : 'idle', true);
+      this.playOnGround(x !== 0 || y !== 0, seconds);
     }
     this.sortPlayerByFeet();
     this.fadePlatforms(seconds);
@@ -990,6 +1007,7 @@ export class MainScene extends Phaser.Scene {
     }
     const target = this.view === 'side' ? 'topDown' : 'side';
     this.view = 'changing';
+    this.stillTime = 0;
     this.debugMenu?.close();
     this.touch.setView(target);
     this.stopDash();
@@ -1596,6 +1614,7 @@ export class MainScene extends Phaser.Scene {
   /** Lets the player drop into a pit, and then return to the left edge of the map. */
   private fallIntoPit({ image, mapY }: Pit): void {
     this.view = 'falling';
+    this.stillTime = 0;
     this.stopJump();
     this.player.setVelocity(0, 0);
     this.player.body.enable = false;
@@ -2432,6 +2451,7 @@ export class MainScene extends Phaser.Scene {
 
   private createPlayer(): void {
     if (!this.anims.exists('idle')) {
+      createSittingTexture(this, 'player-sit', PLAYER_FRAME);
       for (const { key, frameRate } of PLAYER_ANIMATIONS) {
         this.createOutlineTexture(key);
         createBlueTexture(this, key, PLAYER_FRAME);
