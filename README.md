@@ -21,6 +21,18 @@ Open the address that Vite prints.
 - `npm run build`: check types and build the game into `dist/`
 - `npm run preview`: serve the built game locally
 
+## Maps
+
+The name after `?map=` in the address chooses the map. The same name always gives the same map, so a bookmark
+saves a map.
+
+- `?map=mountain`, or any name that starts with `mountain-`: castle ruins, rocks and dragon bones in the mountains
+- `?map=debug`, or any name that starts with `debug-`: an empty map, see below
+- any other name, such as `?map=k3x9qa`: fields, farms and dead trees in the country
+- no name: a new map in the country, with a random name
+
+`src/levels/worlds.ts` describes what each world consists of, and `src/scenes/palette.ts` has the colors.
+
 ## Playing together
 
 Two players who both open the address with `?map=friends` play together and see each other. Every other map

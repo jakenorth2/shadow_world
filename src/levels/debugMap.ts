@@ -1,7 +1,6 @@
 import {
   GROUND_ROW,
   LEVEL_WIDTH,
-  PIT_PLATFORMS,
   PLATFORM_TILES,
   SCENERY_BASES,
   SCENERY_FRAMES,
@@ -14,6 +13,7 @@ import {
   type SceneryPlacement,
   type TerrainPlacement,
 } from './scatter';
+import { WORLD } from './worlds';
 
 /** A map with this name, or with a name that starts like `debug-`, starts empty. */
 const DEBUG_MAP = /^debug(-|$)/;
@@ -143,7 +143,7 @@ export function expandDebugItem({ kind, x, y }: DebugItem): {
     const { width, rows } = type.mound;
     return { ...parts, mounds: [{ x, width, top: GROUND_ROW - rows, mapY: y }] };
   }
-  const island = PIT_PLATFORMS[type.pit];
+  const island = WORLD.pitPlatforms[type.pit];
   return {
     ...parts,
     pits: [{ x, width: type.pit, top: GROUND_ROW, mapY: y }],

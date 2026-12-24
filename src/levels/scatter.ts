@@ -1,20 +1,15 @@
 import {
-  FIXED_SCENERY,
   GROUND_ROW,
   LEVEL_WIDTH,
-  MOUND_COUNTS,
-  PIT_COUNTS,
-  PIT_PLATFORMS,
-  PLATFORM_GROUPS,
   PLATFORM_TILES,
   SCENERY_BASES,
-  SCENERY_COUNTS,
   SCENERY_FRAMES,
   type GroundArea,
   type PlatformType,
   type SceneryName,
 } from './level1';
 import { random, randomInteger } from './random';
+import { FIXED_SCENERY, WORLD } from './worlds';
 
 /** Space to keep between two pieces, in pixels. */
 const GAP = 10;
@@ -74,8 +69,8 @@ export function scatterTerrain(mapSize: number, laneHeight: number, tileSize: nu
   const pits: TerrainPlacement[] = [];
   const mounds: TerrainPlacement[] = [];
   const kinds = [
-    ...PIT_COUNTS.map((kind) => ({ ...kind, rows: 0, list: pits })),
-    ...MOUND_COUNTS.map((kind) => ({ ...kind, list: mounds })),
+    ...WORLD.pitCounts.map((kind) => ({ ...kind, rows: 0, list: pits })),
+    ...WORLD.moundCounts.map((kind) => ({ ...kind, list: mounds })),
   ];
   // Place the widest ones first, while there is still plenty of room.
   for (const { width, rows, count, list } of kinds.sort((a, b) => b.width - a.width)) {
@@ -113,7 +108,7 @@ export function scatterPlatforms(
 ): PlatformPlacement[] {
   const widthOf = (type: PlatformType) => PLATFORM_TILES[type][0].length;
   const placements: PlatformPlacement[] = [];
-  for (const { count, platforms } of PLATFORM_GROUPS) {
+  for (const { count, platforms } of WORLD.platformGroups) {
     const groupWidth = Math.max(...platforms.map(({ type, offset }) => offset + widthOf(type)));
     const halfDepth = Math.max(
       ...platforms.map(({ type }) => (widthOf(type) * tileSize * OVAL_FLATNESS) / 2),
@@ -140,8 +135,8 @@ export function scatterPlatforms(
   }
 
   for (const { x, width, top, mapY } of pits) {
-    if (width in PIT_PLATFORMS) {
-      const { type, offset } = PIT_PLATFORMS[width];
+    if (width in WORLD.pitPlatforms) {
+      const { type, offset } = WORLD.pitPlatforms[width];
       placements.push({ type, x: x + offset, width: widthOf(type), top: top - 1, mapY });
     }
   }
@@ -178,13 +173,13 @@ export function scatterScenery(
     }),
   ];
   // Place the widest pieces first, while there is still plenty of room.
-  const names = (Object.keys(SCENERY_COUNTS) as (keyof typeof SCENERY_COUNTS)[]).sort(
+  const names = (Object.keys(WORLD.sceneryCounts) as SceneryName[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
   );
 
   for (const frame of names) {
     const { width, height } = SCENERY_FRAMES[frame];
-    for (let count = 0; count < SCENERY_COUNTS[frame]; count++) {
+    for (let count = 0; count < WORLD.sceneryCounts[frame]!; count++) {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const x = randomInteger(0, mapSize - width);
         const floorY = randomInteger(height + GAP, mapSize - GAP);

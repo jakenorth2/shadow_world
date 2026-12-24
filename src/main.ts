@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { GRAVITY, MainScene } from './scenes/MainScene';
+import { BACKDROP_COLOR, toCss } from './scenes/palette';
 
 export const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -8,7 +9,7 @@ export const game = new Phaser.Game({
   width: 400,
   height: 224,
   // Matches the nearest background layer, which this color extends while the view changes.
-  backgroundColor: '#82442b',
+  backgroundColor: toCss(BACKDROP_COLOR),
   pixelArt: true,
   scale: {
     mode: Phaser.Scale.FIT,

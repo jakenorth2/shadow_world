@@ -1,9 +1,9 @@
 import * as Phaser from 'phaser';
-import { BRIGHT_COLOR, type Color } from './palette';
+import { FIRE_COLOR, SCENERY_COLORS, type Color } from './palette';
 import { crumble } from './shadows';
 
 /**
- * Logs and stones of the bonfire, drawn in the browns of the artwork: `#` is dark, `o` is lighter,
+ * Logs and stones of the bonfire, drawn in the colors of the scenery: `#` is dark, `o` is lighter,
  * `l` is the lightest, and `e` is a glowing ember.
  */
 const LOGS = [
@@ -26,10 +26,10 @@ const LOGS = [
   '.####.......####.......####..##.....',
 ];
 const LOG_COLORS: Record<string, Color> = {
-  '#': [0x4e, 0x25, 0x19],
-  o: [0x69, 0x38, 0x27],
-  l: [0x7c, 0x53, 0x3e],
-  e: BRIGHT_COLOR,
+  '#': SCENERY_COLORS[0].art,
+  o: SCENERY_COLORS[1].art,
+  l: SCENERY_COLORS[2].art,
+  e: FIRE_COLOR,
 };
 
 /** Colors of the flame from the edge to the middle, from the sunset in the side view. */
@@ -126,7 +126,7 @@ function drawLight(
       const ring = Math.floor(closeness * LIGHT_RINGS.length + 0.7 * (crumble(x, y) - 0.5));
       if (closeness > 0 && ring >= 0) {
         const alpha = LIGHT_RINGS[Math.min(ring, LIGHT_RINGS.length - 1)];
-        context.fillStyle = `rgba(${BRIGHT_COLOR.join(', ')}, ${alpha})`;
+        context.fillStyle = `rgba(${FIRE_COLOR.join(', ')}, ${alpha})`;
         context.fillRect(left + x, y, 1, 1);
       }
     }

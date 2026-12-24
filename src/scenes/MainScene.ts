@@ -4,8 +4,8 @@ import {
   LANE_COUNT,
   LEVEL_HEIGHT,
   LEVEL_WIDTH,
-  PIT_COUNTS,
   PLATFORM_TILES,
+  PLATFORM_TOPS,
   PLAYER_START,
   ARCH_TOP,
   SCENERY_BASES,
@@ -30,6 +30,7 @@ import {
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
+import { FIXED_SCENERY, WORLD } from '../levels/worlds';
 import { GamepadKeys } from '../input/gamepadKeys';
 import { TouchControls } from '../input/touchControls';
 import {
@@ -64,10 +65,13 @@ import {
   type PlatformShape,
 } from './drawMound';
 import {
+  BACKGROUND_COLORS,
   BRIGHT_COLOR,
   BRIGHT_GRASS_COLOR,
   DIRT_COLOR,
   GROUND_COLOR,
+  GROUND_PATTERN_COLOR,
+  HINT_COLOR,
   PIT_COLOR,
   SCENERY_COLORS,
   SPECK_COLORS,
@@ -82,6 +86,7 @@ import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
+import { Snow } from './snow';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
 const TILE = 16;
@@ -147,7 +152,11 @@ const TILESET_COLUMNS = 27;
 const GROUND_TILE = 109;
 const LEFT_EDGE_TILE = 108;
 const RIGHT_EDGE_TILE = 110;
-const GRASS_TILES = [28, 29, 30, 28, 31, 29, 30, 32];
+const GRASS_TILES = WORLD.grassTiles;
+/** Tiles of plain ground between two patterns in the ground: the smallest and the largest number. */
+const PATTERN_GAP = { min: 2, max: 7 };
+/** Width of the middle of a pattern in the ground, in tiles. */
+const PATTERN_WIDTH = { min: 1, max: 4 };
 
 const LEVEL_PIXEL_WIDTH = LEVEL_WIDTH * TILE;
 const LEVEL_PIXEL_HEIGHT = LEVEL_HEIGHT * TILE;
@@ -249,6 +258,11 @@ const HIDING_SCENERY: readonly SceneryName[] = [
   'bigTree',
   'pine',
   'crookedTree',
+  'tower',
+  'leaningTower',
+  'hangingTree',
+  'smallPine',
+  'pillar',
 ];
 /** Size of the friend in the side view while the friend walks behind or in front of a pit. */
 const PIT_DETOUR_SCALE = { behind: 0.7, inFront: 1.2 };
@@ -290,15 +304,19 @@ const HINTS = {
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
 const DEPTH = {
   background: 0,
+  farSnow: 0.5,
   floor: 1,
   shadows: 2,
   groundLight: 2.5,
+  groundPattern: 2.8,
+  landedSnow: 2.9,
   // The pits cover the shadows, because there is no ground for a shadow to fall on.
   pits: 3,
   standing: 10,
   tiles: 20,
   nearScenery: 25,
   sidePlayer: 30,
+  snow: 35,
   debug: 40,
   notice: 41,
 };
@@ -462,7 +480,10 @@ export class MainScene extends Phaser.Scene {
   private pixels = new Map<string, ImageData>();
   private hint!: Phaser.GameObjects.Text;
   private phoneZoom!: PhoneZoom;
+  private snow?: Snow;
   private floor!: Phaser.GameObjects.Graphics;
+  /** Shows through the holes of the patterns in the ground of the side view. */
+  private groundPattern?: Phaser.GameObjects.Rectangle;
   private ground!: Phaser.Tilemaps.TilemapLayer;
   private details!: Phaser.Tilemaps.TilemapLayer;
   /** Solid tiles of the platforms in the side view. The pictures of the floaters are shown instead. */
@@ -493,7 +514,7 @@ export class MainScene extends Phaser.Scene {
 
   preload(): void {
     for (const { key, file } of BACKGROUNDS) {
-      this.load.image(key, `assets/Backgrounds/Contry/${file}`);
+      this.load.image(key, `assets/Backgrounds/${WORLD.backgroundFolder}/${file}`);
     }
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
@@ -514,6 +535,7 @@ export class MainScene extends Phaser.Scene {
     this.seed = seed;
     this.debugMap = isDebugMap(seed) ? loadDebugMap(seed, MAP_SIZES) : undefined;
     this.createBackgrounds();
+    this.createSnow();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
     // Each part has its own random numbers, so that a change to one part does not move the others.
@@ -567,6 +589,22 @@ export class MainScene extends Phaser.Scene {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
     }
     this.updatePhoneZoom(delta / 1000);
+    this.snow?.update(delta / 1000, {
+      tilt: this.tilt,
+      scrollX: this.cameras.main.scrollX,
+      floorTop: this.view === 'changing' ? this.topDownScroll : this.cameras.main.scrollY,
+      groundY: this.bandTop + GROUND_ROW * TILE,
+      isOverPit: (x, floorY) => this.isOverPit(x, floorY),
+    });
+  }
+
+  /** Whether there is a pit instead of ground at a place in the current view. */
+  private isOverPit(x: number, floorY: number): boolean {
+    return this.pits.some((pit) =>
+      this.tilt < 0.5
+        ? pit.band === 'inside' && x > pit.x * TILE && x < (pit.x + pit.width) * TILE
+        : this.isInsidePit(pit, x, floorY),
+    );
   }
 
   /** Keeps the player in the window on a phone, and the texts at the edges of the window. */
@@ -1273,6 +1311,11 @@ export class MainScene extends Phaser.Scene {
         .setAlpha(wallAlpha)
         .setVisible(band === 'inside' && tilt < 1);
     }
+    // The color of the patterns in the ground fades in the same way.
+    this.groundPattern
+      ?.setY(cameraTop + GROUND_ROW * TILE + slide)
+      .setAlpha(wallAlpha)
+      .setVisible(tilt < 1);
     // The mounds take over from the raised ground as soon as the camera moves.
     this.raisedGround.y = this.bandTop;
     this.raisedGround.setVisible(tilt === 0);
@@ -1744,14 +1787,60 @@ export class MainScene extends Phaser.Scene {
 
   private createBackgrounds(): void {
     const { width, height } = this.scale;
+    BACKGROUNDS.forEach(({ key }, index) => this.createBackgroundTexture(key, index === 0));
     this.backgrounds = BACKGROUNDS.map(({ key, scroll }) => ({
       image: this.add
-        .tileSprite(0, 0, width, height, key)
+        .tileSprite(0, 0, width, height, `${key}-colored`)
         .setOrigin(0)
         .setScrollFactor(0)
         .setDepth(DEPTH.background),
       scroll,
     }));
+  }
+
+  private createSnow(): void {
+    const { width, height } = this.scale;
+    this.snow =
+      WORLD.snow &&
+      new Snow(
+        this,
+        WORLD.snow,
+        { width, height, ground: GROUND_ROW * TILE },
+        { far: DEPTH.farSnow, near: DEPTH.snow, landed: DEPTH.landedSnow },
+      );
+  }
+
+  /**
+   * Copies a background layer in the colors of this world. A sky with a sun is copied twice, the
+   * second time without the sun.
+   */
+  private createBackgroundTexture(source: string, isSky: boolean): void {
+    const key = `${source}-colored`;
+    if (this.textures.exists(key)) {
+      return;
+    }
+    const picture = this.textures.get(source).getSourceImage() as HTMLImageElement;
+    const { width, height } = picture;
+    const sun = isSky ? WORLD.sun : undefined;
+    const texture = this.textures.createCanvas(key, sun ? 2 * width : width, height)!;
+    const context = texture.getContext();
+    context.drawImage(picture, 0, 0);
+    if (sun) {
+      context.drawImage(picture, width, 0);
+      context.fillStyle = sun.sky;
+      context.fillRect(width + sun.x, sun.y, sun.width, sun.height);
+    }
+    const pixels = context.getImageData(0, 0, texture.width, height);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      const match = BACKGROUND_COLORS.find(({ art }) =>
+        art.every((value, channel) => value === pixels.data[index + channel]),
+      );
+      if (match) {
+        pixels.data.set(match.color, index);
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    texture.refresh();
   }
 
   /** Scatters pits, mounds and platforms over the map, with the same bumps as the side-view ground. */
@@ -1768,7 +1857,7 @@ export class MainScene extends Phaser.Scene {
       return size;
     });
 
-    for (const { width } of PIT_COUNTS) {
+    for (const { width } of WORLD.pitCounts) {
       if (!this.textures.exists(`pit-${width}`)) {
         this.createPitTexture(`pit-${width}`, width * TILE, this.bumps);
       }
@@ -1988,12 +2077,13 @@ export class MainScene extends Phaser.Scene {
       hasGrass: this.grassFrom(x),
     };
     // Boards have a notch between them in the top edge of the artwork.
+    const top = PLATFORM_TOPS[type];
     const seams = Array.from({ length: shape.width }, (_, column) => column).filter(
-      (column) => !shape.hasDirt(column, 0),
+      (column) => !top && !shape.hasDirt(column, 0),
     );
     if (seams.length > 0) {
       shape.boards = createBoards(shape.width, 2 * shape.length, seams);
-    } else if (isGrassy) {
+    } else if (top ? top === 'stone' : isGrassy) {
       // One patch for every two tiles, each somewhere in its own part of the platform.
       const share = 2 * TILE;
       shape.grass = Array.from({ length: shape.width / share }, (_, index) => ({
@@ -2120,12 +2210,17 @@ export class MainScene extends Phaser.Scene {
   /** Copies the scenery with its colors between the side view (0) and the top-down view (1). */
   private createSceneryTexture(key: string, share: number): void {
     const source = this.textures.get('scenery').getSourceImage() as HTMLImageElement;
-    const areas = Object.values(SCENERY_FRAMES);
+    // Only the pieces of this world, so that the other worlds do not change the size of the picture.
+    const names = [
+      ...FIXED_SCENERY.map(({ frame }) => frame),
+      ...(Object.keys(WORLD.sceneryCounts) as SceneryName[]),
+    ];
+    const areas = names.map((name) => SCENERY_FRAMES[name]);
     const width = Math.max(...areas.map((area) => area.x + area.width));
     const height = Math.max(...areas.map((area) => area.y + area.height));
     const texture = this.textures.createCanvas(key, width, height)!;
     const context = texture.getContext();
-    context.drawImage(source, 0, 0);
+    context.drawImage(source, -WORLD.sceneryLeft, 0);
     drawLogs(context, SCENERY_FRAMES.bonfire.x, SCENERY_FRAMES.bonfire.y);
     for (const [name, specks] of Object.entries(TREE_SPECKS)) {
       const area = SCENERY_FRAMES[name as SceneryName];
@@ -2139,8 +2234,8 @@ export class MainScene extends Phaser.Scene {
 
     const pixels = context.getImageData(0, 0, width, height);
     for (let index = 0; index < pixels.data.length; index += 4) {
-      const color = SCENERY_COLORS.find(({ side }) =>
-        side.every((value, channel) => value === pixels.data[index + channel]),
+      const color = SCENERY_COLORS.find(({ art }) =>
+        art.every((value, channel) => value === pixels.data[index + channel]),
       );
       if (color) {
         pixels.data.set(mixColors(color.side, color.topDown, share), index);
@@ -2148,8 +2243,9 @@ export class MainScene extends Phaser.Scene {
     }
     context.putImageData(pixels, 0, 0);
     texture.refresh();
-    for (const [name, area] of Object.entries(SCENERY_FRAMES)) {
-      texture.add(name, 0, area.x, area.y, area.width, area.height);
+    for (const name of names) {
+      const { x, y, width: areaWidth, height: areaHeight } = SCENERY_FRAMES[name];
+      texture.add(name, 0, x, y, areaWidth, areaHeight);
     }
   }
 
@@ -2170,7 +2266,7 @@ export class MainScene extends Phaser.Scene {
     this.hint = this.add.text(16, 16, '', {
       fontFamily: 'monospace',
       fontSize: '10px',
-      color: '#3b1c12',
+      color: toCss(HINT_COLOR),
     });
     this.hint.setDepth(DEPTH.standing);
   }
@@ -2242,6 +2338,14 @@ export class MainScene extends Phaser.Scene {
     this.ground = createLayer('ground');
     this.platforms = createLayer('platforms').setVisible(false);
     this.raisedGround = createLayer('raised');
+    if (WORLD.groundPatterns) {
+      const [red, green, blue] = GROUND_PATTERN_COLOR;
+      const height = (LEVEL_HEIGHT - GROUND_ROW) * TILE;
+      this.groundPattern = this.add
+        .rectangle(0, 0, LEVEL_PIXEL_WIDTH, height, Phaser.Display.Color.GetColor(red, green, blue))
+        .setOrigin(0)
+        .setDepth(DEPTH.groundPattern);
+    }
   }
 
   /** Builds the side-view ground again, with the pits and mounds in the current band. */
@@ -2265,7 +2369,11 @@ export class MainScene extends Phaser.Scene {
         grassLayer.putTileAt(this.grassTile(column), column, top - 1);
       }
     }
-    ground.setCollision(GROUND_TILE);
+    this.addGroundPatterns(pits);
+    ground.setCollision([
+      GROUND_TILE,
+      ...(WORLD.groundPatterns ?? []).flatMap((pattern) => Object.values(pattern)),
+    ]);
     raisedGround.setCollision(GROUND_TILE);
 
     // Rough edges on the sides of the pits and the raised areas.
@@ -2288,6 +2396,37 @@ export class MainScene extends Phaser.Scene {
       PLATFORM_TILES[type][0].forEach((_, column) => {
         platforms.getTileAt(x + column, y)!.setCollision(false, false, true, false);
       });
+    }
+  }
+
+  /** Puts patches of stones and masonry into the ground between the pits, the same in every visit. */
+  private addGroundPatterns(pits: Pit[]): void {
+    const patterns = WORLD.groundPatterns;
+    if (!patterns) {
+      return;
+    }
+    seedRandom(`${this.seed}/ground-${laneAt(this.laneTop)}`);
+    // The mounds stand on the ground, so only the pits interrupt the patterns.
+    for (const { x: start, width } of layGround(pits, [])) {
+      const last = start + width - PATTERN_GAP.min;
+      let x = start + randomInteger(PATTERN_GAP.min, PATTERN_GAP.max);
+      while (true) {
+        const { middle, left, right, top } = patterns[randomInteger(0, patterns.length - 1)];
+        const middleWidth = randomInteger(PATTERN_WIDTH.min, PATTERN_WIDTH.max);
+        const end = x + middleWidth + 2;
+        if (end > last) {
+          break;
+        }
+        // The pattern starts either at the surface or one row deeper.
+        const topRow = randomInteger(GROUND_ROW, LEVEL_HEIGHT - 2);
+        this.ground.fill(top, x + 1, topRow, middleWidth, 1);
+        for (let row = topRow + 1; row < LEVEL_HEIGHT; row++) {
+          this.ground.putTileAt(left, x, row);
+          this.ground.fill(middle, x + 1, row, middleWidth, 1);
+          this.ground.putTileAt(right, end - 1, row);
+        }
+        x = end + randomInteger(PATTERN_GAP.min, PATTERN_GAP.max);
+      }
     }
   }
 
@@ -2773,7 +2912,7 @@ export class MainScene extends Phaser.Scene {
     const ownLane = laneAt(this.view === 'side' ? this.laneTop : ownY) + 1;
     this.debugText.setText([
       `map ${this.seed} | ${isSharedMap(this.seed) ? `friend: ${this.connectionStatus}` : 'single player'}`,
-      `you: lane ${ownLane}, y ${Math.round(ownY)}${this.behindScenery ? ', behind scenery' : ''}`,
+      `you: lane ${ownLane}, x ${Math.round(this.player.x)}, y ${Math.round(ownY)}${this.behindScenery ? ', behind scenery' : ''}`,
       this.friendNote,
     ]);
     this.friendNote = '';

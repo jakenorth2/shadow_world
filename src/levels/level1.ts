@@ -1,4 +1,8 @@
-/** Level layout. All positions are in 16x16 tiles, unless a comment says otherwise. */
+/**
+ * What every world has in common: the size of the level, and the platforms and scenery to choose
+ * from. All positions are in 16x16 tiles, unless a comment says otherwise. `worlds.ts` says which of
+ * the platforms and the scenery each world uses.
+ */
 
 export const LEVEL_WIDTH = 120;
 export const LEVEL_HEIGHT = 14;
@@ -20,27 +24,6 @@ export interface GroundArea {
 /** The ground is solid from this row to the bottom of the level. */
 export const GROUND_ROW = 11;
 
-/** How many raised areas of each width and height (in tiles) to scatter over the map. */
-export const MOUND_COUNTS = [
-  { width: 4, rows: 3, count: 4 },
-  { width: 8, rows: 2, count: 4 },
-  { width: 12, rows: 1, count: 2 },
-];
-
-/** How many pits of each width (in tiles) to scatter over the top-down map. */
-export const PIT_COUNTS = [
-  { width: 3, count: 8 },
-  { width: 4, count: 7 },
-  { width: 6, count: 4 },
-  { width: 8, count: 3 },
-];
-
-/** Platforms that float in the middle of pits that are too wide to jump across. */
-export const PIT_PLATFORMS: Record<number, { type: PlatformType; offset: number }> = {
-  6: { type: 'wide', offset: 1 },
-  8: { type: 'wide', offset: 2 },
-};
-
 /** Tile numbers in tileset.png for each platform type, row by row. */
 export const PLATFORM_TILES = {
   small: [[217, 218]],
@@ -50,45 +33,38 @@ export const PLATFORM_TILES = {
     [193, 194],
   ],
   bridge: [[306, 307, 308]],
+  // From here on: stone, bones and beams for the mountains.
+  ledge: [[298, 299]],
+  vault: [
+    [301, 302, 303, 304],
+    [328, 329, 330, 331],
+  ],
+  trestle: [
+    [314, 315, 316, 317, 318, 319],
+    [341, 342, 343, 344, 345, 346],
+  ],
+  skulls: [[523, 524]],
+  spine: [[256, 257, 258, 259, 260, 261, 262]],
 };
 
 export type PlatformType = keyof typeof PLATFORM_TILES;
 
 /**
- * Floating platforms to scatter over the map. A group stays together, and `offset` is the distance
- * from the left end of the group. The high platforms (row 6) are out of reach from the ground, so
- * each of them comes after a lower one.
+ * What the top of a platform is made of, as seen from above. The other platforms have boards if the
+ * artwork shows boards, and otherwise take turns between grass and boards.
  */
-export const PLATFORM_GROUPS: {
-  count: number;
-  platforms: { type: PlatformType; offset: number; top: number }[];
-}[] = [
-  {
-    count: 5,
-    platforms: [
-      { type: 'bridge', offset: 0, top: 8 },
-      { type: 'deep', offset: 5, top: 6 },
-    ],
-  },
-  {
-    count: 4,
-    platforms: [
-      { type: 'bridge', offset: 0, top: 8 },
-      { type: 'small', offset: 5, top: 6 },
-    ],
-  },
-  {
-    count: 4,
-    platforms: [
-      { type: 'wide', offset: 0, top: 8 },
-      { type: 'deep', offset: 6, top: 6 },
-    ],
-  },
-  { count: 5, platforms: [{ type: 'wide', offset: 0, top: 8 }] },
-  { count: 4, platforms: [{ type: 'bridge', offset: 0, top: 8 }] },
-];
+export const PLATFORM_TOPS: Partial<Record<PlatformType, 'stone' | 'boards'>> = {
+  ledge: 'stone',
+  vault: 'stone',
+  trestle: 'boards',
+  skulls: 'stone',
+  spine: 'stone',
+};
 
-/** Pixel areas of the scenery pieces in foreground.png (brown version). */
+/**
+ * Pixel areas of the scenery pieces in foreground.png. The picture has three versions of all pieces
+ * next to each other, in different colors. The areas are measured from the left edge of a version.
+ */
 export const SCENERY_FRAMES = {
   cart: { x: 19, y: 16, width: 76, height: 32 },
   tree: { x: 181, y: 70, width: 51, height: 58 },
@@ -102,6 +78,27 @@ export const SCENERY_FRAMES = {
   arch: { x: 67, y: 356, width: 59, height: 60 },
   // Not in the artwork: the game draws the logs of the bonfire into this empty area.
   bonfire: { x: 372, y: 20, width: 36, height: 17 },
+  // From here on: ruins, bones and rocks for the mountains.
+  ruin: { x: 177, y: 199, width: 59, height: 25 },
+  brokenWall: { x: 241, y: 193, width: 62, height: 31 },
+  rubble: { x: 177, y: 249, width: 61, height: 23 },
+  tower: { x: 278, y: 240, width: 68, height: 64 },
+  leaningTower: { x: 354, y: 241, width: 77, height: 63 },
+  hangingTree: { x: 114, y: 289, width: 62, height: 63 },
+  stump: { x: 18, y: 89, width: 42, height: 39 },
+  smallPine: { x: 355, y: 146, width: 24, height: 78 },
+  stoneFence: { x: 352, y: 336, width: 64, height: 16 },
+  pillar: { x: 152, y: 372, width: 16, height: 44 },
+  shortPillar: { x: 184, y: 387, width: 16, height: 29 },
+  beastSkull: { x: 274, y: 368, width: 56, height: 48 },
+  dragonSkull: { x: 162, y: 474, width: 45, height: 38 },
+  hornedSkull: { x: 210, y: 481, width: 29, height: 31 },
+  ribs: { x: 167, y: 433, width: 35, height: 31 },
+  sword: { x: 35, y: 469, width: 28, height: 43 },
+  skeleton: { x: 70, y: 481, width: 41, height: 31 },
+  smallRock: { x: 241, y: 437, width: 14, height: 11 },
+  rock: { x: 257, y: 432, width: 30, height: 16 },
+  rocks: { x: 289, y: 424, width: 46, height: 24 },
 };
 
 export type SceneryName = keyof typeof SCENERY_FRAMES;
@@ -153,6 +150,27 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
     { x: 0, width: 16, depth: 8 },
     { x: 42, width: 17, depth: 8 },
   ],
+  // Ruins, bones and rocks.
+  ruin: [{ x: 1, width: 57, depth: 8 }],
+  brokenWall: [{ x: 1, width: 60, depth: 8 }],
+  rubble: [{ x: 0, width: 61, depth: 8 }],
+  tower: [{ x: 2, width: 64, depth: 12 }],
+  leaningTower: [{ x: 0, width: 61, depth: 12 }],
+  hangingTree: [{ x: 8, width: 20, depth: 9 }],
+  stump: [{ x: 9, width: 24, depth: 8 }],
+  smallPine: [{ x: 8, width: 12, depth: 6 }],
+  stoneFence: [{ x: 0, width: 64, depth: 5 }],
+  pillar: [{ x: 0, width: 16, depth: 7 }],
+  shortPillar: [{ x: 0, width: 16, depth: 7 }],
+  beastSkull: [{ x: 1, width: 50, depth: 10 }],
+  dragonSkull: [{ x: 15, width: 30, depth: 9 }],
+  hornedSkull: [{ x: 5, width: 22, depth: 8 }],
+  ribs: [{ x: 3, width: 26, depth: 7 }],
+  sword: [{ x: 3, width: 24, depth: 7 }],
+  skeleton: [{ x: 2, width: 39, depth: 6 }],
+  smallRock: [{ x: 0, width: 14, depth: 6 }],
+  rock: [{ x: 0, width: 30, depth: 8 }],
+  rocks: [{ x: 0, width: 46, depth: 10 }],
 };
 
 /**
@@ -175,26 +193,4 @@ export const SCENERY_OVERHANGS: Partial<
     { x: 29, y: -5, width: 46, height: 19 },
     { x: 7, y: -2, width: 28, height: 10 },
   ],
-};
-
-/**
- * Pieces with a fixed place on the top-down map, in pixels. The bonfire burns in the flat area next
- * to the start, in the part of the map that the side view shows first.
- */
-export const FIXED_SCENERY: { frame: SceneryName; x: number; floorY: number }[] = [
-  { frame: 'bonfire', x: 84, floorY: 1073 },
-];
-
-/** How many of the other pieces to scatter over the top-down map. */
-export const SCENERY_COUNTS: Record<Exclude<SceneryName, 'bonfire'>, number> = {
-  tree: 22,
-  pine: 22,
-  bigTree: 14,
-  graves: 14,
-  fence: 12,
-  crookedTree: 8,
-  signpost: 8,
-  cart: 8,
-  house: 7,
-  arch: 5,
 };
