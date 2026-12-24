@@ -23,6 +23,10 @@ export interface SnowSettings {
   gust: number;
   /** Average time from one gust to the next, in seconds. The real time is random. */
   gustEvery: number;
+  /** Average time that the snow falls before the snow stops, in seconds. */
+  snowTime: number;
+  /** Average time until the snow starts again, in seconds. */
+  clearTime: number;
 }
 
 /** Times of the giant in the background, in seconds. The time stands still in the view from above. */
@@ -149,6 +153,8 @@ const MOUNTAIN_SNOW: SnowSettings = {
   breeze: 0.3,
   gust: 1.3,
   gustEvery: 10,
+  snowTime: 35,
+  clearTime: 60,
 };
 
 /** The giant skeleton behind the mountains. A longer crossing makes the giant slower. */

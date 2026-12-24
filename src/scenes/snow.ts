@@ -28,6 +28,11 @@ const GLIDE = 0.65;
 /** How quickly the flakes follow a change of the wind, from slow to quick, per second. */
 const WIND_RESPONSE = { min: 1.2, max: 3.5 };
 
+/** How much the times with and without snow differ from the average: 0.2 is up to 20 percent. */
+const WEATHER_VARIATION = 0.2;
+/** Time in which all the flakes come back after the snow has started again, in seconds. */
+const RETURN_TIME = 9;
+
 /** How long a flake lies on the ground before the flake has melted, in seconds. */
 const MELT_TIME = 1.6;
 /** Distance that a flake falls while the flake appears in the view from above, in pixels. */
@@ -62,6 +67,8 @@ interface Flake {
   windResponse: number;
   /** Where the flake is in the zigzag, in radians. */
   phase: number;
+  /** Time until a flake that is away falls again, once the snow has started, in seconds. */
+  away?: number;
   /** Time since the landing, in seconds, or undefined in the air. */
   landed?: number;
 }
@@ -90,6 +97,9 @@ const wrap = (value: number, start: number, size: number) =>
 export class Snow {
   private flakes: Flake[];
   private readonly wind: Wind;
+  private isSnowing = true;
+  /** Time until the snow stops or starts, in seconds. */
+  private untilChange: number;
   /** Height at which the flakes start, just above the window of the side view. */
   private readonly startHeight: number;
   /** Height of the part of the map that has flakes. Some land below the window, but fall inside. */
@@ -97,11 +107,12 @@ export class Snow {
 
   constructor(
     scene: Phaser.Scene,
-    settings: SnowSettings,
+    private readonly settings: SnowSettings,
     private readonly size: { width: number; height: number; ground: number },
     private readonly depths: { far: number; near: number; landed: number },
   ) {
     this.wind = new Wind(settings);
+    this.untilChange = this.weatherTime();
     this.startHeight = size.ground + 6;
     this.floorHeight = size.height + this.startHeight * HEIGHT_FROM_ABOVE;
     for (const { key, rows } of SHAPES) {
@@ -144,16 +155,35 @@ export class Snow {
     });
   }
 
+  /** How long the snow falls, or stays away, from now on. */
+  private weatherTime(): number {
+    const { snowTime, clearTime } = this.settings;
+    const variation = between(1 - WEATHER_VARIATION, 1 + WEATHER_VARIATION);
+    return (this.isSnowing ? snowTime : clearTime) * variation;
+  }
+
   update(delta: number, view: SnowView): void {
     // After a pause, the snow goes on where the snow was.
     const seconds = Math.min(delta, 0.1);
     this.wind.update(seconds);
+    this.untilChange -= seconds;
+    if (this.untilChange <= 0) {
+      this.isSnowing = !this.isSnowing;
+      this.untilChange = this.weatherTime();
+    }
 
     for (const flake of this.flakes) {
       flake.wind += (this.wind.strength - flake.wind) * Math.min(1, flake.windResponse * seconds);
       const force = Math.abs(flake.wind);
       // From 1 without wind to almost 0 in a storm.
       const calm = 1 / (1 + (WIND_STRAIGHTENS * force) ** 2);
+      if (flake.away !== undefined) {
+        flake.away -= this.isSnowing ? seconds : 0;
+        if (flake.away > 0) {
+          continue;
+        }
+        this.restart(flake, view);
+      }
       if (flake.landed !== undefined) {
         flake.landed += seconds;
         if (flake.landed >= MELT_TIME) {
@@ -166,6 +196,9 @@ export class Snow {
         const glide = 1 + GLIDE * calm * Math.cos(2 * flake.phase);
         flake.height -= FALL_SPEED * flake.speed * (1 + WIND_FALL * force) * glide * seconds;
       }
+      if (flake.away !== undefined) {
+        continue;
+      }
       if (flake.isFar) {
         this.showFar(flake, calm, view);
       } else {
@@ -174,9 +207,11 @@ export class Snow {
     }
   }
 
-  /** Sends a flake back to the sky at a new place. */
+  /** Sends a flake back to the sky at a new place. While no snow falls, the flake stays away. */
   private restart(flake: Flake, { scrollX, floorTop }: SnowView): void {
     flake.landed = undefined;
+    flake.away = this.isSnowing ? undefined : Math.random() * RETURN_TIME;
+    flake.image.setVisible(this.isSnowing);
     flake.height = flake.isFar ? this.size.height + 6 : this.startHeight;
     flake.x = (flake.isFar ? 0 : scrollX) - MARGIN + Math.random() * (this.size.width + 2 * MARGIN);
     flake.floorY = floorTop + Math.random() * this.floorHeight;
@@ -192,6 +227,9 @@ export class Snow {
   private showFar(flake: Flake, calm: number, view: SnowView): void {
     if (flake.height < 0) {
       this.restart(flake, view);
+      if (flake.away !== undefined) {
+        return;
+      }
     }
     const { width, height } = this.size;
     const x = wrap(flake.x - view.scrollX * FAR_SCROLL, -MARGIN, width + 2 * MARGIN);
