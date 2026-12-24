@@ -201,6 +201,8 @@ const MOUND_HEAPS = [
 ];
 /** How far pits, mounds and platforms outside the side view move away while the view changes. */
 const TERRAIN_SLIDE = 400;
+/** Width of the pits, mounds and platforms from the north when they reach the horizon: 1 is normal. */
+const HORIZON_SIZE = 0.5;
 /** How far down the picture of a pit the wall reaches its darkest color: 1 is the whole height. */
 const PIT_WALL_SHARE = 0.8;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
@@ -1266,11 +1268,24 @@ export class MainScene extends Phaser.Scene {
       this.floor.fillRect(0, farEdge, MAP_SIZE, nearEdge - farEdge);
     }
 
-    for (const { image, mapY, band } of [...this.pits, ...this.mounds, ...this.floaters]) {
-      if (band === 'inside') {
+    // Everything from the lanes farther north stays on the ground. On the way to the horizon, the
+    // picture gets smaller, as flat as the floor, and fades out. What is above the window would only pass through the sky, so that stays hidden.
+    const isFarther = ({ mapY }: Terrain | Platform) => mapY < this.laneTop;
+    const farSize = Phaser.Math.Linear(HORIZON_SIZE, 1, tilt);
+    const farAlpha = (nearEdge: number) =>
+      nearEdge >= this.topDownScroll || tilt === 1 ? tilt : 0;
+    for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
+      const { image, mapY, band } = feature;
+      const halfDepth = (feature.width * TILE * OVAL_FLATNESS) / 2;
+      if (isFarther(feature)) {
+        image.setAlpha(farAlpha(mapY + halfDepth)).setScale(farSize, tilt);
+      } else {
+        image.setAlpha(1).setScale(1);
+      }
+      if (band === 'inside' || isFarther(feature)) {
         image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, mapY, tilt));
       } else {
-        // Everything from another lane leaves through the nearest side.
+        // The lanes farther south leave through the bottom, and hidden platforms through the top.
         const direction = band === 'above' ? -1 : 1;
         image.y = Math.round(mapY + direction * TERRAIN_SLIDE * (1 - tilt));
       }
@@ -1281,21 +1296,31 @@ export class MainScene extends Phaser.Scene {
       image.setVisible(tilt > 0 || band === 'inside');
     }
     for (const { image, band } of this.pits) {
-      // The oval opens up from a flat line at the top edge of the ground.
-      image.setScale(1, band === 'inside' ? tilt : 1);
+      if (band === 'inside') {
+        // The oval opens up from a flat line at the top edge of the ground.
+        image.setScale(1, tilt);
+      }
     }
     for (const platform of this.floaters) {
       // So far the picture is on the floor. Heights look shorter from above.
-      const shorten = platform.band === 'inside' ? 1 - (1 - HEIGHT_FROM_ABOVE) * tilt : HEIGHT_FROM_ABOVE;
+      const isFar = isFarther(platform);
+      let shorten = HEIGHT_FROM_ABOVE;
+      if (platform.band === 'inside') {
+        shorten = 1 - (1 - HEIGHT_FROM_ABOVE) * tilt;
+      } else if (isFar) {
+        shorten *= tilt;
+      }
       const floorY = platform.image.y;
       platform.image.y -= Math.round(this.elevationOf(platform) * shorten);
       // Platforms that are out of reach are hidden from above, so they fade while the camera moves.
       const isShown = this.isWithinReach(platform);
-      platform.image.setAlpha(isShown ? 1 : 1 - tilt);
+      if (!isShown) {
+        platform.image.setAlpha(isFar ? 0 : 1 - tilt);
+      }
       platform.shadow
         .setPosition(platform.image.x, floorY)
-        .setScale(1, tilt)
-        .setAlpha(isShown ? tilt : 0)
+        .setScale(isFar ? farSize : 1, tilt)
+        .setAlpha(isShown ? tilt * platform.image.alpha : 0)
         .setVisible(tilt > 0);
       // The pictures stay in the side view, so that they keep their place between the scenery.
       platform.image.setVisible(platform.band === 'inside' || tilt > 0);
@@ -1338,11 +1363,10 @@ export class MainScene extends Phaser.Scene {
         image.x = Math.round(Phaser.Math.Linear(sideX, x, tilt));
         image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
       } else if (band === 'above') {
-        // Scenery from the lanes farther away fades out on its way to the horizon. Scenery above
-        // the window would only pass through the sky, so that scenery is hidden.
+        // The same as the raised ground from there.
         image.x = x;
         image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt));
-        alpha = floorY >= this.topDownScroll || tilt === 1 ? tilt : 0;
+        alpha = farAlpha(floorY);
       } else {
         // Near scenery leaves through the bottom.
         const progress = 1 - tilt;
