@@ -79,6 +79,7 @@ import {
   toCss,
 } from './palette';
 import { Fire, drawLogs } from './bonfire';
+import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
@@ -351,6 +352,8 @@ interface Terrain extends TerrainPlacement {
 }
 
 interface Pit extends Terrain {
+  shape: PitShape;
+  texture: Phaser.Textures.CanvasTexture;
   /** The far wall of the pit in the side view. */
   wall: Phaser.GameObjects.Image;
 }
@@ -1597,10 +1600,8 @@ export class MainScene extends Phaser.Scene {
     );
   }
 
-  private isInsidePit({ image, mapY }: Pit, x: number, y: number): boolean {
-    const dx = (x - image.x) / (image.width / 2);
-    const dy = (y - mapY) / (image.height / 2);
-    return dx * dx + dy * dy < 1;
+  private isInsidePit({ image, mapY, shape }: Pit, x: number, y: number): boolean {
+    return shape.contains(x - image.x, y - mapY);
   }
 
   /**
@@ -1741,13 +1742,8 @@ export class MainScene extends Phaser.Scene {
         // The opening of an arch is free to stand in.
         !this.scenery.some(({ archTop }) => archTop === base),
     );
-    // The feet overlap an oval if their nearest point to the middle is inside the oval.
-    const onPit = this.pits.some((pit) =>
-      this.isInsidePit(
-        pit,
-        Phaser.Math.Clamp(pit.image.x, left, right),
-        Phaser.Math.Clamp(pit.mapY, top, feetY),
-      ),
+    const onPit = this.pits.some(({ image, mapY, shape }) =>
+      shape.touches(left - image.x, right - image.x, top - mapY, feetY - mapY),
     );
     const onMound = this.mounds.some(
       (mound) => this.ledgeDistance(mound, x, feetY - PLAYER_FEET.height / 2) < 1,
@@ -1908,11 +1904,6 @@ export class MainScene extends Phaser.Scene {
       return size;
     });
 
-    for (const { width } of WORLD.pitCounts) {
-      if (!this.textures.exists(`pit-${width}`)) {
-        this.createPitTexture(`pit-${width}`, width * TILE, this.bumps);
-      }
-    }
     this.createPitWallTexture();
     if (this.debugMap) {
       return;
@@ -1938,14 +1929,24 @@ export class MainScene extends Phaser.Scene {
   private createPit(placement: TerrainPlacement): Pit {
     const { x, width, mapY } = placement;
     const middle = (x + width / 2) * TILE;
-    const image = this.add.image(middle, mapY, `pit-${width}`).setDepth(DEPTH.pits);
+    // The shape has its own random numbers, so the rest of the map does not depend on the shape.
+    const key = `pit-${x}-${mapY}`;
+    const holeWidth = width * TILE;
+    const shape = new PitShape(holeWidth, holeWidth * OVAL_FLATNESS, `${this.seed}/${key}`);
+    if (this.textures.exists(key)) {
+      this.textures.remove(key);
+    }
+    const texture = this.textures.createCanvas(key, shape.width, shape.height)!;
+    shape.draw(texture.getContext());
+    texture.refresh();
+    const image = this.add.image(middle, mapY, key).setDepth(DEPTH.pits);
     const wall = this.add
       .image(middle, 0, 'pit-wall')
       .setOrigin(0.5, 0)
       // A little wider than the pit, to fill the gaps in the rough edges of the ground.
       .setDisplaySize((width + 1) * TILE, LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE)
       .setDepth(DEPTH.pits);
-    return { ...placement, image, wall, band: 'inside' };
+    return { ...placement, shape, texture, image, wall, band: 'inside' };
   }
 
   /** Scatters grass over the top-down floor. Most of the grass is dark, and a little is bright. */
@@ -2269,39 +2270,6 @@ export class MainScene extends Phaser.Scene {
 
   private grassTile(column: number): number {
     return GRASS_TILES[(column * 5) % GRASS_TILES.length];
-  }
-
-  private createPitTexture(key: string, width: number, bumps: number[]): void {
-    const height = Math.round(width * OVAL_FLATNESS);
-    const texture = this.textures.createCanvas(key, width, height)!;
-    const context = texture.getContext();
-    // Measure along the edge of the oval, so that the bumps have the same size all the way round.
-    const outline = new Phaser.Curves.Ellipse(0, 0, width / 2, height / 2);
-    const steps = 1000;
-    outline.arcLengthDivisions = steps;
-    const lengths = outline.getLengths(steps);
-    const perimeter = lengths[steps];
-    // Repeat the bumps a whole number of times, so the pattern has no seam.
-    const rows = Math.round(perimeter / bumps.length) * bumps.length;
-
-    for (let x = 0; x < width; x++) {
-      // The far wall is visible from above, and gets darker from the rim down.
-      let rim = -1;
-      for (let y = 0; y < height; y++) {
-        const dx = x + 0.5 - width / 2;
-        const dy = y + 0.5 - height / 2;
-        const turn = (Math.atan2(dy / height, dx / width) / (2 * Math.PI) + 1) % 1;
-        const edge = outline.getPoint(turn);
-        const row = Math.floor((lengths[Math.floor(turn * steps)] / perimeter) * rows);
-        if (Math.hypot(dx, dy) < Math.hypot(edge.x, edge.y) - bumps[row % bumps.length]) {
-          rim = rim < 0 ? y : rim;
-          const depth = Math.min(1, (y - rim) / (height * PIT_WALL_SHARE));
-          context.fillStyle = toCss(mixColors(BRIGHT_COLOR, PIT_COLOR, depth));
-          context.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-    texture.refresh();
   }
 
   /** Copies the scenery with its colors between the side view (0) and the top-down view (1). */
@@ -2815,9 +2783,10 @@ export class MainScene extends Phaser.Scene {
   }
 
   private removeDebugPieces({ pits, mounds, floaters, scenery }: DebugPieces): void {
-    for (const { image, wall } of pits) {
+    for (const { image, wall, texture } of pits) {
       image.destroy();
       wall.destroy();
+      this.textures.remove(texture);
     }
     for (const ledge of [...mounds, ...floaters]) {
       ledge.image.destroy();
@@ -2982,7 +2951,7 @@ export class MainScene extends Phaser.Scene {
    * looks smaller behind the pit and larger in front of the pit, instead of walking on air.
    */
   private pitDetourScale(x: number, feetY: number): number {
-    const reach = ({ image }: Pit) => image.width / 2 + PIT_DETOUR_RAMP / 2;
+    const reach = ({ shape }: Pit) => shape.holeWidth / 2 + PIT_DETOUR_RAMP / 2;
     const pit = this.pits.find(
       (candidate) => candidate.band === 'inside' && Math.abs(x - candidate.image.x) < reach(candidate),
     );
@@ -2993,7 +2962,7 @@ export class MainScene extends Phaser.Scene {
       Math.min(1, (reach(pit) - Math.abs(x - pit.image.x)) / PIT_DETOUR_RAMP),
     );
     // From -1 behind the pit to 1 in front, and in between beside the pit.
-    const side = Phaser.Math.Clamp((feetY - pit.mapY) / (pit.image.height / 2), -1, 1);
+    const side = Phaser.Math.Clamp((feetY - pit.mapY) / (pit.shape.holeHeight / 2), -1, 1);
     const { behind, inFront } = PIT_DETOUR_SCALE;
     return 1 + share * (side < 0 ? (1 - behind) * side : (inFront - 1) * side);
   }
