@@ -14,10 +14,12 @@ export interface PlayerState {
   feetY: number;
   /** Height of the feet above the flat ground, in side-view pixels. Below 0 inside a pit. */
   height: number;
-  /** The player is drawn in front of everything that stands north of this, in the top-down view. */
+  /** The player is drawn in front of everything that stands north of this, and behind the rest. */
   sortY: number;
   lane: number;
   isInSideView: boolean;
+  /** Whether the player passes in front of all scenery, as in the open in the side view. */
+  isInFront: boolean;
   /** 1 is the normal size. The player gets smaller while falling into a pit. */
   size: number;
   animation: PlayerAnimation;
@@ -45,6 +47,7 @@ export function parsePlayerState(message: unknown): PlayerState | undefined {
     isBetween(state.lane, 0, 100) &&
     isBetween(state.size, 0, 2) &&
     typeof state.isInSideView === 'boolean' &&
+    typeof state.isInFront === 'boolean' &&
     typeof state.facesRight === 'boolean' &&
     typeof state.isBlue === 'boolean' &&
     typeof animation === 'string' &&

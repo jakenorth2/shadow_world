@@ -207,6 +207,10 @@ const MAP_SLIDE_SPEED = 300;
 const FRIEND_FADE_TIME = 250;
 /** Depth in a pit at which the friend is out of sight from above, in pixels. */
 const FRIEND_FALL_DEPTH = 70;
+/** Size of the friend in the side view while the friend walks behind or in front of a pit. */
+const PIT_DETOUR_SCALE = { behind: 0.7, inFront: 1.2 };
+/** Distance over which the friend changes to that size at both ends of a pit, in pixels. */
+const PIT_DETOUR_RAMP = 32;
 /** How long a message about the friend stays on the screen (milliseconds). */
 const NOTICE_TIME = 3000;
 const NOTICES: Partial<Record<ConnectionStatus, string>> = {
@@ -334,6 +338,8 @@ export class MainScene extends Phaser.Scene {
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
+  /** The far wall of each pit in the side view, in the same order as the pits. */
+  private pitWalls: Phaser.GameObjects.Image[] = [];
   private mounds: Mound[] = [];
   private floaters: Platform[] = [];
   /** Grass on the top-down floor. A blitter draws many small pictures at once. */
@@ -1104,6 +1110,13 @@ export class MainScene extends Phaser.Scene {
       layer.y = cameraTop + slide;
       layer.setVisible(tilt < 1);
     }
+    // The far walls of the pits leave together with the ground, while the pits open up on the floor.
+    for (const [index, { band }] of this.pits.entries()) {
+      this.pitWalls[index]
+        .setY(cameraTop + GROUND_ROW * TILE + slide)
+        .setAlpha(1 - tilt)
+        .setVisible(band === 'inside' && tilt < 1);
+    }
     // The mounds take over from the raised ground as soon as the camera moves.
     this.raisedGround.y = this.bandTop;
     this.raisedGround.setVisible(tilt === 0);
@@ -1583,6 +1596,7 @@ export class MainScene extends Phaser.Scene {
       const image = this.add.image((x + width / 2) * TILE, mapY, `pit-${width}`);
       return { ...placement, image: image.setDepth(DEPTH.pits), band: 'inside' };
     });
+    this.createPitWalls();
     this.mounds = terrain.mounds.map((placement, index) =>
       this.createMound(placement, `mound-${index}`, bumps),
     );
@@ -1660,6 +1674,30 @@ export class MainScene extends Phaser.Scene {
       .layer([...this.laneBorders, this.debugText])
       .setDepth(DEPTH.debug)
       .setVisible(false);
+  }
+
+  /** Creates the far walls of the pits for the side view, in the same colors as the pits in the top-down view. */
+  private createPitWalls(): void {
+    const key = 'pit-wall';
+    const height = LEVEL_PIXEL_HEIGHT - GROUND_ROW * TILE;
+    if (!this.textures.exists(key)) {
+      const texture = this.textures.createCanvas(key, 1, height)!;
+      const context = texture.getContext();
+      for (let y = 0; y < height; y++) {
+        const depth = Math.min(1, y / (height * PIT_WALL_SHARE));
+        context.fillStyle = toCss(mixColors(BRIGHT_COLOR, PIT_COLOR, depth));
+        context.fillRect(0, y, 1, 1);
+      }
+      texture.refresh();
+    }
+    this.pitWalls = this.pits.map(({ image, width }) =>
+      this.add
+        .image(image.x, 0, key)
+        .setOrigin(0.5, 0)
+        // A little wider than the pit, to fill the gaps in the rough edges of the ground.
+        .setDisplaySize((width + 1) * TILE, height)
+        .setDepth(DEPTH.pits),
+    );
   }
 
   private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
@@ -2245,10 +2283,12 @@ export class MainScene extends Phaser.Scene {
       sortY: this.mapFeetY,
       lane: laneAt(this.laneTop),
       isInSideView: this.view === 'side',
+      isInFront: this.view === 'side' && !this.behindScenery,
     };
     if (this.view === 'side') {
       const height = this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y;
-      return { ...state, height };
+      const sortY = this.behindScenery ? (player.depth - DEPTH.standing) * 1000 : this.mapFeetY;
+      return { ...state, height, sortY };
     }
     if (this.view === 'changing') {
       const { from, to, progress } = this.changeHeights;
@@ -2263,6 +2303,27 @@ export class MainScene extends Phaser.Scene {
       lane: laneAt(this.ledgeBelowPlayer()?.mapY ?? feetY),
       size: player.scale,
     };
+  }
+
+  /**
+   * Size of a friend who walks around a pit in the top-down view, as seen from the side. The friend
+   * looks smaller behind the pit and larger in front of the pit, instead of walking on air.
+   */
+  private pitDetourScale(x: number, feetY: number): number {
+    const reach = ({ image }: Pit) => image.width / 2 + PIT_DETOUR_RAMP / 2;
+    const pit = this.pits.find(
+      (candidate) => candidate.band === 'inside' && Math.abs(x - candidate.image.x) < reach(candidate),
+    );
+    if (!pit) {
+      return 1;
+    }
+    const share = Phaser.Math.Easing.Sine.InOut(
+      Math.min(1, (reach(pit) - Math.abs(x - pit.image.x)) / PIT_DETOUR_RAMP),
+    );
+    // From -1 behind the pit to 1 in front, and in between beside the pit.
+    const side = Phaser.Math.Clamp((feetY - pit.mapY) / (pit.image.height / 2), -1, 1);
+    const { behind, inFront } = PIT_DETOUR_SCALE;
+    return 1 + share * (side < 0 ? (1 - behind) * side : (inFront - 1) * side);
   }
 
   /** Draws the friend in the view of this game, whatever view the friend is in. */
@@ -2307,6 +2368,7 @@ export class MainScene extends Phaser.Scene {
     this.friendGround = Phaser.Math.Linear(this.friendGround, ground, Math.min(1, delta / 60));
     const sideHeight = state.isInSideView ? height : Math.max(height, this.friendGround);
     const sideY = this.bandTop + GROUND_ROW * TILE - sideHeight;
+    const sideScale = state.size * (state.isInSideView || ledge ? 1 : this.pitDetourScale(x, feetY));
     const isInLane = state.lane === laneAt(this.laneTop);
     const fadeStep = delta / FRIEND_FADE_TIME;
     this.friendSideAlpha += Phaser.Math.Clamp(
@@ -2319,14 +2381,27 @@ export class MainScene extends Phaser.Scene {
     const alpha = Phaser.Math.Linear(this.friendSideAlpha, 1, tilt);
     let depth = DEPTH.standing + (sortY + 0.4) / 1000;
     if (tilt === 0) {
-      depth = DEPTH.sidePlayer - 0.01;
+      // Behind scenery and platforms that are nearer than the friend, and otherwise in front of
+      // everything.
+      if (state.isInSideView) {
+        // Both players are in the side view, so keep to what the friend sees.
+        depth = DEPTH.standing + state.sortY / 1000;
+      }
+      const platforms = this.floaters.filter(
+        ({ image, shape, band }) =>
+          band === 'inside' && Math.abs(x - image.x) < (shape.width + PLAYER_BODY.width) / 2,
+      );
+      const isBehind =
+        !state.isInFront &&
+        [...this.sceneryAt(x), ...platforms].some(({ image }) => image.depth > depth);
+      depth = isBehind ? depth : DEPTH.sidePlayer - 0.01;
     } else if (tilt < 1 && sortY > this.bandTop + NEAR_SCENERY_TOP) {
       depth += DEPTH.nearScenery - DEPTH.standing;
     }
     this.friend.show(state, {
       x,
       y: Phaser.Math.Linear(sideY, topDownY, tilt),
-      scale: Phaser.Math.Linear(state.size, topDownScale, tilt),
+      scale: Phaser.Math.Linear(sideScale, topDownScale, tilt),
       alpha,
       depth,
       outlineAlpha: alpha * tilt,
