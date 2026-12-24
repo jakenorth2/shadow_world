@@ -83,7 +83,6 @@ import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, playerTextureKey } from './friend';
-import { Giant } from './giant';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
@@ -151,8 +150,6 @@ const BACKGROUNDS = [
   { key: 'bg-3', file: 'bg_3.png', scroll: 0.3 },
   { key: 'bg-4', file: 'bg_4.png', scroll: 0.5 },
 ];
-/** The layer that the giant crawls behind: the mountains in front of the farthest ones. */
-const GIANT_LAYER = 1;
 
 /** Tile numbers in tileset.png. */
 const TILESET_COLUMNS = 27;
@@ -484,7 +481,6 @@ export class MainScene extends Phaser.Scene {
   private hint!: Phaser.GameObjects.Text;
   private phoneZoom!: PhoneZoom;
   private snow?: Snow;
-  private giant?: Giant;
   private floor!: Phaser.GameObjects.Graphics;
   /** Shows through the holes of the patterns in the ground of the side view. */
   private groundPattern?: Phaser.GameObjects.Rectangle;
@@ -595,12 +591,6 @@ export class MainScene extends Phaser.Scene {
     for (const { image, scroll } of this.backgrounds) {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
     }
-    this.giant?.update(
-      delta / 1000,
-      this.cameras.main.scrollX,
-      this.backgrounds[GIANT_LAYER].image.y,
-      this.tilt < 1,
-    );
     this.updatePhoneZoom(delta / 1000);
     this.snow?.update(delta / 1000, {
       tilt: this.tilt,
@@ -1805,20 +1795,14 @@ export class MainScene extends Phaser.Scene {
   private createBackgrounds(): void {
     const { width, height } = this.scale;
     BACKGROUNDS.forEach(({ key }, index) => this.createBackgroundTexture(key, index === 0));
-    this.backgrounds = BACKGROUNDS.map(({ key, scroll }, index) => ({
+    this.backgrounds = BACKGROUNDS.map(({ key, scroll }) => ({
       image: this.add
         .tileSprite(0, 0, width, height, `${key}-colored`)
         .setOrigin(0)
         .setScrollFactor(0)
-        .setDepth(DEPTH.background + index / 100),
+        .setDepth(DEPTH.background),
       scroll,
     }));
-    if (WORLD.giant) {
-      const { key, scroll } = BACKGROUNDS[GIANT_LAYER];
-      const { width: layerWidth } = this.textures.getFrame(key);
-      const depth = DEPTH.background + (GIANT_LAYER - 0.5) / 100;
-      this.giant = new Giant(this, WORLD.giant, { scroll, width: layerWidth }, depth);
-    }
   }
 
   private createSnow(): void {
