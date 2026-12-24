@@ -77,6 +77,14 @@ export const BACKGROUND_COLORS: readonly { art: Color; color: Color }[] = pick<
   ],
 );
 
+/** The giant skeleton behind the mountains. The outline keeps the bones visible in front of the sky. */
+export const GIANT_COLORS: { bone: Color; shade: Color; hollow: Color; outline: Color } = {
+  bone: [0xe4, 0xf1, 0xf8],
+  shade: [0xa2, 0xc6, 0xe4],
+  hollow: [0x2c, 0x54, 0x90],
+  outline: [0x48, 0x7e, 0xba],
+};
+
 /** The snowflakes in the mountains. */
 export const SNOW_COLOR: Color = [0xf2, 0xfa, 0xff];
 

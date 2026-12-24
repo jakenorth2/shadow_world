@@ -20,6 +20,16 @@ export interface SnowSettings {
   wind: number;
 }
 
+/** Times of the giant in the background, in seconds. The time stands still in the view from above. */
+export interface GiantSettings {
+  /** Time from the start of the game until the giant appears. */
+  firstWait: number;
+  /** Time that the giant takes to crawl from one side of the valley to the other. */
+  crossingTime: number;
+  /** Time between two crossings. */
+  pause: number;
+}
+
 /** Everything that is different from one world to the next. The colors are in `palette.ts`. */
 export interface World {
   name: 'country' | 'mountain';
@@ -38,6 +48,8 @@ export interface World {
   groundPatterns?: GroundPattern[];
   /** Falling snow, if any. */
   snow?: SnowSettings;
+  /** A skeleton as large as a mountain that crawls through the background, if any. */
+  giant?: GiantSettings;
   /** How many raised areas of each width and height (in tiles) to scatter over the map. */
   moundCounts: { width: number; rows: number; count: number }[];
   /** How many pits of each width (in tiles) to scatter over the top-down map. */
@@ -131,6 +143,13 @@ const MOUNTAIN_SNOW: SnowSettings = {
   wind: .3,
 };
 
+/** The giant skeleton behind the mountains. A longer crossing makes the giant slower. */
+const MOUNTAIN_GIANT: GiantSettings = {
+  firstWait: 20,
+  crossingTime: 100,
+  pause: 90,
+};
+
 /** Castle ruins, boulders and the bones of dragons in front of the mountains. */
 const MOUNTAIN: World = {
   name: 'mountain',
@@ -144,6 +163,7 @@ const MOUNTAIN: World = {
     { middle: 122, left: 123, right: 121, top: 149 },
   ],
   snow: MOUNTAIN_SNOW,
+  giant: MOUNTAIN_GIANT,
   // More raised ground and fewer pits than in the country.
   moundCounts: [
     { width: 5, rows: 3, count: 7 },
