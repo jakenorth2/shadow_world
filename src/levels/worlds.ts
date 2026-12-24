@@ -319,8 +319,11 @@ const SWAMP: World = {
   },
 };
 
-/** The mountain maps are at `?map=mountain`, and at every name that starts with `mountain-`. */
-const MOUNTAIN_MAP = /^mountain(-|$)/;
+/**
+ * The mountain maps are at `?map=mountain` or `?map=mountains`, and at every name that starts with
+ * `mountain-` or `mountains-`.
+ */
+const MOUNTAIN_MAP = /^mountains?(-|$)/;
 
 /** The swamp maps are at `?map=swamp`, and at every name that starts with `swamp-`. */
 const SWAMP_MAP = /^swamp(-|$)/;

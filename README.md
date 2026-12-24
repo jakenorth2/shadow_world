@@ -26,7 +26,7 @@ Open the address that Vite prints.
 The name after `?map=` in the address chooses the map. The same name always gives the same map, so a bookmark
 saves a map.
 
-- `?map=mountain`, or any name that starts with `mountain-`: castle ruins, rocks and dragon bones in the mountains
+- `?map=mountain`, or any name that starts with `mountain-` or `mountains-`: castle ruins, rocks and dragon bones in the mountains
 - `?map=swamp`, or any name that starts with `swamp-`: mossy trees, rotten wood, bones and fireflies in a swamp
 - `?map=debug`, or any name that starts with `debug-`: an empty map, see below
 - any other name, such as `?map=k3x9qa`: fields, farms and dead trees in the country
@@ -36,8 +36,14 @@ saves a map.
 
 ## Playing together
 
-Two players who both open the address with `?map=friends` play together and see each other. Every other map
-is for one player. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
+Two players who both open the same one of these addresses play together and see each other:
+
+- `?map=friends` and `?map=country-friends`: two different maps in the country
+- `?map=mountains-friends`: a map in the mountains
+- `?map=swamp-friends`: a map in the swamp
+- `?map=debug-friends`: a debug map. What one player places or removes also changes for the other player.
+
+Every other map is for one player. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
 helps the browsers to find each other, so both computers need internet access.
 
 ## Debug map
