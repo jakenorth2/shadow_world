@@ -214,16 +214,19 @@ export const FENCE_SPACING: Partial<Record<SceneryName, number>> = {
 export const ARCH_TOP = { x: 16, width: 26, depth: 8, bottom: 44, top: 59 };
 
 /**
- * Parts of the scenery that hang over the ground beside the base, and also cast a shadow, in pixels.
- * `x` is the middle, measured from the left edge of the piece, and `y` from the front of the piece.
+ * Winding shadows of trunks and branches that hang over the ground beside the base, in pixels. Each
+ * branch is a row of points `[x, y, thickness]` that a smooth curve runs through. `x` is measured from
+ * the left edge of the piece, and `y` from the front of the piece, where below 0 is farther back.
  */
-export const SCENERY_OVERHANGS: Partial<
-  Record<SceneryName, { x: number; y: number; width: number; height: number }[]>
-> = {
-  // The leaning trunk, the big branch, and the thin branches at the end.
+export const SCENERY_BRANCH_SHADOWS: Partial<Record<SceneryName, [number, number, number][][]>> = {
   crookedTree: [
-    { x: 56, y: -3, width: 48, height: 16 },
-    { x: 29, y: -5, width: 46, height: 19 },
-    { x: 7, y: -2, width: 28, height: 10 },
+    // The leaning trunk, which bends a little and runs out into a tip.
+    [[92, -4, 16], [72, -4, 15], [54, -2, 11], [36, -5, 4], [18, -3, 2], [-3, -7, 1]],
+    // A branch towards the front, and its twig.
+    [[62, 0, 7], [48, 6, 5.5], [32, 7, 4.5], [12, 13, 2]],
+    [[35, 7, 3.5], [22, 5, 3], [7, 6, 1.5]],
+    // Branches towards the back.
+    [[56, -4, 7], [44, -12, 5], [28, -13, 2], [10, -20, 1]],
+    [[74, -5, 7], [64, -13, 2], [52, -19, 1]],
   ],
 };

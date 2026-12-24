@@ -10,7 +10,7 @@ import {
   ARCH_TOP,
   SCENERY_BASES,
   SCENERY_FRAMES,
-  SCENERY_OVERHANGS,
+  SCENERY_BRANCH_SHADOWS,
   TREE_SPECKS,
   type SceneryName,
   type GroundArea,
@@ -95,7 +95,15 @@ import { createSittingTexture } from './sitting';
 import { Fireflies } from './fireflies';
 import { GroundDirt, type PathArea } from './groundDirt';
 import { Snow, type SnowView } from './snow';
-import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
+import {
+  SHADOW_ALPHA,
+  SHADOW_MARGIN,
+  crumble,
+  drawBranchShadows,
+  drawShadow,
+  type BranchPoint,
+  type ShadowOval,
+} from './shadows';
 
 const TILE = 16;
 const WALK_SPEED = 110;
@@ -2240,17 +2248,34 @@ export class MainScene extends Phaser.Scene {
     return { ...placement, image, shadow, band: 'inside', shape, texture, drawnTilt: -1 };
   }
 
-  /** Adds a shadow for ovals that are measured from the position of the shadow. */
-  private createShadow(key: string, ovals: ShadowOval[]): Phaser.GameObjects.Image {
+  /** Adds a shadow for ovals and branches that are measured from the position of the shadow. */
+  private createShadow(
+    key: string,
+    ovals: ShadowOval[],
+    branches: BranchPoint[][] = [],
+  ): Phaser.GameObjects.Image {
     if (!this.textures.exists(key)) {
-      const reachX = Math.max(...ovals.map(({ x, width }) => Math.abs(x) + width / 2));
-      const reachY = Math.max(...ovals.map(({ y, height }) => Math.abs(y) + height / 2));
+      const points = branches.flat();
+      const reachX = Math.max(
+        ...ovals.map(({ x, width }) => Math.abs(x) + width / 2),
+        ...points.map(({ x, thickness }) => Math.abs(x) + thickness / 2),
+      );
+      const reachY = Math.max(
+        ...ovals.map(({ y, height }) => Math.abs(y) + height / 2),
+        ...points.map(({ y, thickness }) => Math.abs(y) + thickness / 2),
+      );
       const middleX = Math.ceil(reachX) + SHADOW_MARGIN;
       const middleY = Math.ceil(reachY) + SHADOW_MARGIN;
       const texture = this.textures.createCanvas(key, 2 * middleX, 2 * middleY)!;
       drawShadow(
         texture.getContext(),
         ovals.map((oval) => ({ ...oval, x: oval.x + middleX, y: oval.y + middleY })),
+      );
+      drawBranchShadows(
+        texture.getContext(),
+        branches.map((branch) =>
+          branch.map((point) => ({ ...point, x: point.x + middleX, y: point.y + middleY })),
+        ),
       );
       texture.refresh();
     }
@@ -2375,21 +2400,22 @@ export class MainScene extends Phaser.Scene {
   }
 
   private createSceneryPiece(placement: SceneryPlacement): SceneryPiece {
+    const middle = SCENERY_FRAMES[placement.frame].width / 2;
     const piece: SceneryPiece = {
       ...placement,
       zones: this.createSceneryBases(placement),
       shadow: this.createShadow(
         `shadow-${placement.frame}`,
-        [
-          ...SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
-            // Wider than the base, and a little to the right, away from the light.
-            x: x + width / 2 + SHADOW_SHIFT,
-            y: 2 - depth / 2,
-            width: width * 1.15 + 14,
-            height: depth + 11,
-          })),
-          ...(SCENERY_OVERHANGS[placement.frame] ?? []),
-        ].map((oval) => ({ ...oval, x: oval.x - SCENERY_FRAMES[placement.frame].width / 2 })),
+        SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
+          // Wider than the base, and a little to the right, away from the light.
+          x: x + width / 2 + SHADOW_SHIFT - middle,
+          y: 2 - depth / 2,
+          width: width * 1.15 + 14,
+          height: depth + 11,
+        })),
+        SCENERY_BRANCH_SHADOWS[placement.frame]?.map((branch) =>
+          branch.map(([x, y, thickness]) => ({ x: x - middle, y, thickness })),
+        ),
       ),
       footing: this.createFooting(placement.frame),
       image: this.add.image(placement.x, placement.floorY, 'scenery-0', placement.frame).setOrigin(0, 1),
