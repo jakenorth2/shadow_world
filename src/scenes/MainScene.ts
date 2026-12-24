@@ -60,8 +60,10 @@ import {
 import { FriendConnection, type ConnectionStatus } from '../multiplayer/connection';
 import { FriendMotion } from '../multiplayer/friendMotion';
 import {
+  CHARACTERS,
   parsePlayerState,
   ANIMATION_FRAMES,
+  type Character,
   type PlayerAnimation,
   type PlayerState,
 } from '../multiplayer/playerState';
@@ -97,8 +99,9 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
-import { Friend, createBlueTexture, playerTextureKey } from './friend';
+import { Friend, createBlueTexture, outlineTextureKey, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
+import { loadCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
 import { Fireflies } from './fireflies';
@@ -155,7 +158,7 @@ const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
   { key: 'walk', frameRate: 12 },
   { key: 'jump', frameRate: 1 },
-  // Much slower than the breathing of the standing player. The game draws these pictures.
+  // Much slower than the breathing of the standing player. The game draws these pictures of the boy.
   { key: 'sit', frameRate: 1.25 },
 ];
 /** How long the player stands still before the player sits down, in seconds. */
@@ -318,18 +321,18 @@ const HINTS = {
     'Shift: sprint',
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, up to twice more in the air',
-    'Q: change view',
+    'Q: change view, C: change character',
   ],
   gamepad: [
     'Left stick or D-pad: walk',
     'X or a trigger: sprint',
     'B: dash',
     'A: jump, up to twice more in the air',
-    'Y: change view',
+    'Y: change view, small left button: change character',
   ],
   touch: [
     'Touch the bottom left: walk, twice: dash',
-    'Above that: change view',
+    'Above that: change view, on the right: change character',
     'Bottom right, inner half: run',
     'Bottom right, outer half: jump, up to 3 times',
   ],
@@ -508,6 +511,8 @@ export class MainScene extends Phaser.Scene {
   private friend!: Friend;
   /** Whether this player has the blue cape. The friend always has the other color. */
   private isBlue = false;
+  /** Who this player plays. */
+  private character: Character = 'boy';
   private friendMotion = new FriendMotion();
   private connectionStatus: ConnectionStatus = 'connecting';
   /** How well the friend is visible in the side view, from 0 to 1. */
@@ -569,12 +574,13 @@ export class MainScene extends Phaser.Scene {
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
 
-    for (const { key } of PLAYER_ANIMATIONS.filter((animation) => animation.key !== 'sit')) {
-      this.load.spritesheet(
-        `player-${key}`,
-        `assets/Player/Sprite Sheet/player_${key}.png`,
-        PLAYER_FRAME,
-      );
+    for (const { key } of PLAYER_ANIMATIONS) {
+      if (key !== 'sit') {
+        const path = `assets/Player/Sprite Sheet/player_${key}.png`;
+        this.load.spritesheet(playerTextureKey('boy', key, false), path, PLAYER_FRAME);
+      }
+      const path = `assets/Girl/girl_${key}.png`;
+      this.load.spritesheet(playerTextureKey('girl', key, false), path, PLAYER_FRAME);
     }
     // So far, creatures only live on the debug maps.
     if (isDebugMap(readMapSeed())) {
@@ -697,11 +703,13 @@ export class MainScene extends Phaser.Scene {
     this.gamepad = new GamepadKeys(keyboard);
     this.touch = new TouchControls();
     this.events.once('shutdown', () => this.touch.destroy());
-    const { jump, changeView } = this.gamepad.keys;
+    const { jump, changeView, changeCharacter } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
     changeView.on('down', () => this.changeView());
     keyboard.addKey('Q').on('down', () => this.changeView());
+    changeCharacter.on('down', () => this.changeCharacter());
+    keyboard.addKey('C').on('down', () => this.changeCharacter());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }
@@ -2721,20 +2729,22 @@ export class MainScene extends Phaser.Scene {
 
   private createPlayer(): void {
     if (!this.anims.exists('idle')) {
-      createSittingTexture(this, 'player-sit', PLAYER_FRAME);
+      createSittingTexture(this, playerTextureKey('boy', 'sit', false), PLAYER_FRAME);
       for (const { key, frameRate } of PLAYER_ANIMATIONS) {
-        this.createOutlineTexture(key);
-        createBlueTexture(this, key, PLAYER_FRAME);
+        for (const character of CHARACTERS) {
+          this.createOutlineTexture(character, key);
+          createBlueTexture(this, character, key, PLAYER_FRAME);
+        }
         this.anims.create({
           key,
-          frames: this.anims.generateFrameNumbers(`player-${key}`),
+          frames: this.anims.generateFrameNumbers(playerTextureKey('boy', key, false)),
           frameRate,
           repeat: -1,
         });
       }
     }
 
-    this.player = this.physics.add.sprite(0, 0, 'player-idle');
+    this.player = this.physics.add.sprite(0, 0, playerTextureKey('boy', 'idle', false));
     this.player.setMaxVelocity(DASH_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
@@ -2744,27 +2754,36 @@ export class MainScene extends Phaser.Scene {
     // The outline pictures have one extra row of pixels below the feet.
     const { frameHeight } = PLAYER_FRAME;
     this.outline = this.add
-      .image(0, 0, 'outline-idle', 0)
+      .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
     this.playerShadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]).setAlpha(0);
-    this.raisedPlayer = this.add.image(0, 0, 'player-idle', 0).setOrigin(0.5, 1).setVisible(false);
+    this.raisedPlayer = this.add
+      .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
+      .setOrigin(0.5, 1)
+      .setVisible(false);
     this.stopJump();
-    this.setCape(false);
+    this.setLook(loadCharacter(), false);
     // Runs after the physics step, so the outline never lags behind the player.
     this.events.on('postupdate', this.updateOutline, this);
     this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
   }
 
   /** Draws a copy of each animation frame, grown by one pixel and filled with the outline color. */
-  private createOutlineTexture(key: string): void {
+  private createOutlineTexture(character: Character, key: string): void {
     const { frameWidth, frameHeight } = PLAYER_FRAME;
-    const source = this.textures.get(`player-${key}`).getSourceImage() as HTMLImageElement;
+    const source = this.textures
+      .get(playerTextureKey(character, key, false))
+      .getSourceImage() as HTMLImageElement;
     const frameCount = source.width / frameWidth;
     // One pixel of space on every side, because the feet touch the edge of the original frame.
     const width = frameWidth + 2;
     const height = frameHeight + 2;
 
-    const texture = this.textures.createCanvas(`outline-${key}`, frameCount * width, height)!;
+    const texture = this.textures.createCanvas(
+      outlineTextureKey(character, key),
+      frameCount * width,
+      height,
+    )!;
     const context = texture.getContext();
     for (let index = 0; index < frameCount; index++) {
       for (const [x, y] of [[0, 1], [2, 1], [1, 0], [1, 2]]) {
@@ -2799,7 +2818,7 @@ export class MainScene extends Phaser.Scene {
       .setScale(scale)
       .setDepth(player.depth);
     this.outline
-      .setTexture(`outline-${this.animationName}`, player.frame.name)
+      .setTexture(outlineTextureKey(this.character, this.animationName), player.frame.name)
       .setPosition(player.x, feetY)
       .setFlipX(player.flipX)
       .setScale(scale)
@@ -2851,7 +2870,7 @@ export class MainScene extends Phaser.Scene {
         if (state) {
           // The first player keeps the color, and the second player takes the other one.
           if (isFromFirst && this.isBlue === state.isBlue) {
-            this.setCape(!state.isBlue);
+            this.setLook(this.character, !state.isBlue);
           }
           this.friendMotion.add(state, performance.now());
         }
@@ -3112,11 +3131,18 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Changes the cape in every picture of the player. */
-  private setCape(isBlue: boolean): void {
+  private changeCharacter(): void {
+    const next = (CHARACTERS.indexOf(this.character) + 1) % CHARACTERS.length;
+    this.setLook(CHARACTERS[next], this.isBlue);
+    saveCharacter(this.character);
+  }
+
+  /** Changes the character and the cape in every picture of the player. */
+  private setLook(character: Character, isBlue: boolean): void {
+    this.character = character;
     this.isBlue = isBlue;
     for (const { key } of PLAYER_ANIMATIONS) {
-      const textureKey = playerTextureKey(key, isBlue);
+      const textureKey = playerTextureKey(character, key, isBlue);
       for (const [index, frame] of this.anims.get(key)!.frames.entries()) {
         frame.textureKey = textureKey;
         frame.frame = this.textures.getFrame(textureKey, index);
@@ -3124,7 +3150,7 @@ export class MainScene extends Phaser.Scene {
     }
     // The animation only changes the picture at the next frame.
     const { name } = this.player.frame;
-    this.player.setTexture(playerTextureKey(this.animationName, isBlue), name);
+    this.player.setTexture(playerTextureKey(character, this.animationName, isBlue), name);
   }
 
   /** The animation that the current picture of the player belongs to. */
@@ -3192,6 +3218,7 @@ export class MainScene extends Phaser.Scene {
       animation: this.animationName,
       frame: Number(frame.name),
       facesRight: player.flipX,
+      character: this.character,
       isBlue: this.isBlue,
       size: 1,
       feetY: this.mapFeetY,

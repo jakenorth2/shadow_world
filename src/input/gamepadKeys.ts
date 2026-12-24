@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
 
-const ACTIONS = ['up', 'down', 'left', 'right', 'jump', 'dash', 'sprint', 'changeView'] as const;
+const ACTIONS = ['up', 'down', 'left', 'right', 'jump', 'dash', 'sprint', 'changeView', 'changeCharacter'] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Button numbers of the standard gamepad layout, which the Backbone and most others use. */
@@ -17,6 +17,8 @@ const BUTTONS: Record<Action, readonly number[]> = {
   sprint: [2, 6, 7],
   /** Y, or the triangle. */
   changeView: [3],
+  /** The small button on the left of the middle: View, Share or Options. */
+  changeCharacter: [8],
 };
 /** Which way the left stick points for each direction. */
 const STICK: Partial<Record<Action, { axis: 0 | 1; sign: 1 | -1 }>> = {

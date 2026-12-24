@@ -64,6 +64,9 @@ map. The `B` key shows or hides the lanes and a few facts.
 | Dash | Tap a direction twice | Tap a direction twice | B (circle), or tap a direction twice |
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
+| Play the other character | C | Right side, above the jumping area | View (Share, or the small button on the left) |
+
+The browser remembers the character.
 
 The touch areas are invisible, and are off while a controller is connected.
 

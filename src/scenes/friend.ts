@@ -1,23 +1,29 @@
 import type * as Phaser from 'phaser';
-import type { PlayerState } from '../multiplayer/playerState';
+import type { Character, PlayerState } from '../multiplayer/playerState';
 import { BLUE_CAPE_COLOR, type Color } from './palette';
 
 /** The red of the cape in the artwork. */
 export const CAPE_COLOR: Color = [229, 28, 35];
 
 /** Name of the sprite sheet of an animation, with the red or the blue cape. */
-export const playerTextureKey = (animation: string, isBlue: boolean) =>
-  `${isBlue ? 'blue' : 'player'}-${animation}`;
+export const playerTextureKey = (character: Character, animation: string, isBlue: boolean) =>
+  `${character}${isBlue ? 'Blue' : ''}-${animation}`;
 
-/** Copies a sprite sheet of the player, with a blue cape. */
+export const outlineTextureKey = (character: Character, animation: string) =>
+  `${character}Outline-${animation}`;
+
+/** Copies a sprite sheet of a character, with a blue cape. The bow of the girl changes too. */
 export function createBlueTexture(
   scene: Phaser.Scene,
+  character: Character,
   animation: string,
   { frameWidth, frameHeight }: { frameWidth: number; frameHeight: number },
 ): void {
-  const source = scene.textures.get(`player-${animation}`).getSourceImage() as HTMLImageElement;
+  const source = scene.textures
+    .get(playerTextureKey(character, animation, false))
+    .getSourceImage() as HTMLImageElement;
   const texture = scene.textures.createCanvas(
-    playerTextureKey(animation, true),
+    playerTextureKey(character, animation, true),
     source.width,
     source.height,
   )!;
@@ -55,10 +61,10 @@ export class Friend {
 
   constructor(scene: Phaser.Scene, frameHeight: number, shadow: Phaser.GameObjects.Image) {
     this.shadow = shadow;
-    this.body = scene.add.image(0, 0, playerTextureKey('idle', true), 0).setOrigin(0.5, 1);
+    this.body = scene.add.image(0, 0, playerTextureKey('boy', 'idle', true), 0).setOrigin(0.5, 1);
     // The outline pictures have one extra row of pixels below the feet.
     this.outline = scene.add
-      .image(0, 0, 'outline-idle', 0)
+      .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
     this.hide();
   }
@@ -69,14 +75,14 @@ export class Friend {
     }
   }
 
-  show({ animation, frame, facesRight }: PlayerState, place: FriendPlace): void {
+  show({ character, animation, frame, facesRight }: PlayerState, place: FriendPlace): void {
     const { x, y, scale, alpha, depth, outlineAlpha, isBlue } = place;
     this.body
-      .setTexture(playerTextureKey(animation, isBlue), frame)
+      .setTexture(playerTextureKey(character, animation, isBlue), frame)
       .setAlpha(alpha)
       .setDepth(depth);
     this.outline
-      .setTexture(`outline-${animation}`, frame)
+      .setTexture(outlineTextureKey(character, animation), frame)
       .setAlpha(outlineAlpha)
       .setDepth(depth - 0.0001);
     for (const image of [this.body, this.outline]) {
