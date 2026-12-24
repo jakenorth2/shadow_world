@@ -29,6 +29,13 @@ import {
   type SceneryPlacement,
   type TerrainPlacement,
 } from '../levels/scatter';
+import { FriendConnection, type ConnectionStatus } from '../multiplayer/connection';
+import { FriendMotion } from '../multiplayer/friendMotion';
+import {
+  parsePlayerState,
+  type PlayerAnimation,
+  type PlayerState,
+} from '../multiplayer/playerState';
 import {
   GRASS_PATCH_WIDTH,
   createFootShade,
@@ -55,6 +62,7 @@ import { Fire, drawLogs } from './bonfire';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
+import { Friend, createBlueTexture, playerTextureKey } from './friend';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
 const TILE = 16;
@@ -192,6 +200,19 @@ const NEAR_SCENERY_TOP = (LEVEL_PIXEL_HEIGHT * 2) / 3;
 /** How much that scenery grows on the way out, as if it comes towards the camera: 1 is double size. */
 const NEAR_SCENERY_GROWTH = 1;
 
+/** How fast the place on the map moves to the terrain that the player touches in the side view. */
+const MAP_SLIDE_SPEED = 300;
+/** Time in which the friend appears or disappears in the side view (milliseconds). */
+const FRIEND_FADE_TIME = 250;
+/** Depth in a pit at which the friend is out of sight from above, in pixels. */
+const FRIEND_FALL_DEPTH = 70;
+/** How long a message about the friend stays on the screen (milliseconds). */
+const NOTICE_TIME = 3000;
+const NOTICES: Partial<Record<ConnectionStatus, string>> = {
+  connected: 'Your friend is here',
+  full: 'This map already has two players',
+};
+
 /** Color of the lines in debug mode: a cyan that nothing else in the game has. */
 const DEBUG_COLOR = 0x00ffff;
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
@@ -207,6 +228,7 @@ const DEPTH = {
   nearScenery: 25,
   sidePlayer: 30,
   debug: 40,
+  notice: 41,
 };
 
 type Direction = 'up' | 'down' | 'left' | 'right';
@@ -310,6 +332,24 @@ export class MainScene extends Phaser.Scene {
   private laneBorders: Phaser.GameObjects.Rectangle[] = [];
   /** Everything that only debug mode shows. */
   private debugLayer!: Phaser.GameObjects.Layer;
+  private debugText!: Phaser.GameObjects.Text;
+  private seed = '';
+  /** Current camera tilt from 0 (side) to 1 (top-down). */
+  private tilt = 0;
+  /** Height above the flat ground at the start and the end of a change of the view. */
+  private changeHeights = { from: 0, to: 0, progress: 0 };
+  private friend!: Friend;
+  /** Whether this player has the blue cape. The friend always has the other color. */
+  private isBlue = false;
+  private friendMotion = new FriendMotion();
+  private connectionStatus: ConnectionStatus = 'connecting';
+  /** How well the friend is visible in the side view, from 0 to 1. */
+  private friendSideAlpha = 0;
+  /** Height of the side-view ground under the friend, which changes smoothly. */
+  private friendGround = 0;
+  /** The mound or platform that the friend is on or above. */
+  private friendLedge?: Mound | Platform;
+  private notice!: Phaser.GameObjects.Text;
   /** True while the player walks behind the scenery in the side view. */
   private behindScenery = false;
   /** Pixels of the textures that were checked for overlap, by texture key. */
@@ -364,6 +404,7 @@ export class MainScene extends Phaser.Scene {
     this.behindScenery = false;
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
     const seed = readMapSeed();
+    this.seed = seed;
     this.createBackgrounds();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
@@ -396,13 +437,14 @@ export class MainScene extends Phaser.Scene {
     this.createControls();
     this.applyTilt(0);
     this.startView('side');
+    this.connectFriend();
   }
 
   update(time: number, delta: number): void {
     // The legs keep up with the speed.
     this.player.anims.timeScale = this.moveSpeed / WALK_SPEED;
     if (this.view === 'side') {
-      this.updateSideView(time);
+      this.updateSideView(time, delta / 1000);
     } else if (this.view === 'topDown') {
       this.updateTopDownView(time, delta / 1000);
     }
@@ -500,7 +542,7 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private updateSideView(time: number): void {
+  private updateSideView(time: number, seconds: number): void {
     const body = this.player.body;
     const onGround = body.blocked.down;
 
@@ -549,6 +591,7 @@ export class MainScene extends Phaser.Scene {
       this.player.setDepth(DEPTH.sidePlayer);
     }
 
+    this.slideOverMap(seconds);
     if (this.player.y > this.bandTop + LEVEL_PIXEL_HEIGHT + PLAYER_FRAME.frameHeight) {
       this.respawn();
     }
@@ -775,6 +818,8 @@ export class MainScene extends Phaser.Scene {
         to = this.findTopDownPosition(overPit ? this.nearestGroundPosition(from.x).x : from.x);
       }
       this.sortPlayerByFeet(to.y, ledge);
+      this.changeHeights = { from: height, to: height, progress: 0 };
+      this.mapFeetY = to.y + FEET_OFFSET;
       this.topDownScroll = Phaser.Math.Clamp(
         Math.round(to.y - LEVEL_PIXEL_HEIGHT / 2),
         0,
@@ -804,6 +849,11 @@ export class MainScene extends Phaser.Scene {
           band === 'inside' && to.x > x * TILE && to.x < (x + width) * TILE,
       );
       jumpTarget = ledge ? undefined : mound;
+      this.changeHeights = {
+        from: this.height,
+        to: this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - to.y,
+        progress: 0,
+      };
       const feetY = from.y + FEET_OFFSET;
       this.behindScenery = this.sceneryAt(to.x).some(({ floorY }) => floorY > feetY);
       this.sortPlayerByFeet();
@@ -825,6 +875,7 @@ export class MainScene extends Phaser.Scene {
       ease: 'Sine.easeInOut',
       onUpdate: (tween) => {
         const progress = tween.getValue() ?? 0;
+        this.changeHeights.progress = progress;
         this.applyTilt(target === 'topDown' ? progress : 1 - progress);
         this.player.setPosition(
           Phaser.Math.Linear(from.x, end.x, progress),
@@ -857,6 +908,25 @@ export class MainScene extends Phaser.Scene {
     this.climbSpeed = 0;
     this.jumpScale = 1;
     this.crossing = undefined;
+  }
+
+  /**
+   * Moves the player's place on the map to the raised ground, platform or pit that the player
+   * touches in the side view. Seen from above, the player is then really on top of it or inside it.
+   */
+  private slideOverMap(seconds: number): void {
+    const { x, y } = this.player;
+    const isInPit = y + FEET_OFFSET > this.bandTop + GROUND_ROW * TILE + 2;
+    const target =
+      this.sideLedgeBelow(x) ??
+      this.pits.find(
+        (pit) =>
+          isInPit && pit.band === 'inside' && x > pit.x * TILE && x < (pit.x + pit.width) * TILE,
+      );
+    if (target) {
+      const step = MAP_SLIDE_SPEED * seconds;
+      this.mapFeetY += Phaser.Math.Clamp(target.mapY - this.mapFeetY, -step, step);
+    }
   }
 
   /** The highest mound or platform that the player is on or above in the side view, if any. */
@@ -970,6 +1040,7 @@ export class MainScene extends Phaser.Scene {
   private applyTilt(tilt: number): void {
     const { height } = this.scale;
     const cameraTop = this.moveCamera(tilt);
+    this.tilt = tilt;
 
     // The background leaves through the top of the screen, with the farthest layer first.
     for (const { image, scroll } of this.backgrounds) {
@@ -1142,7 +1213,8 @@ export class MainScene extends Phaser.Scene {
 
   /** Whether the player can reach a platform with one jump, or with a double jump at this moment. */
   private isWithinReach(platform: Platform): boolean {
-    if (this.elevationOf(platform) <= this.revealedHeight) {
+    // A platform with the friend on top stays visible, so that the friend does not float in the air.
+    if (platform === this.friendLedge || this.elevationOf(platform) <= this.revealedHeight) {
       return true;
     }
     const from = this.standingOn;
@@ -1525,12 +1597,20 @@ export class MainScene extends Phaser.Scene {
     );
   }
 
-  /** Creates the things that only debug mode shows: bright lines between the lanes. */
+  /** Creates the things that only debug mode shows: bright lines between the lanes, and some facts. */
   private createDebugLayer(): void {
     this.laneBorders = Array.from({ length: LANE_COUNT - 1 }, (_, index) =>
       this.add.rectangle(0, (index + 1) * LANE_HEIGHT, MAP_SIZE, 2, DEBUG_COLOR).setOrigin(0, 0.5),
     );
-    this.debugLayer = this.add.layer(this.laneBorders).setDepth(DEPTH.debug).setVisible(false);
+    this.debugText = this.add
+      .text(8, LEVEL_PIXEL_HEIGHT - 8, '', { fontFamily: 'monospace', fontSize: '10px', color: '#00ffff' })
+      .setStroke('#000000', 3)
+      .setOrigin(0, 1)
+      .setScrollFactor(0);
+    this.debugLayer = this.add
+      .layer([...this.laneBorders, this.debugText])
+      .setDepth(DEPTH.debug)
+      .setVisible(false);
   }
 
   private createMound(placement: TerrainPlacement, key: string, bumps: number[]): Mound {
@@ -1930,6 +2010,7 @@ export class MainScene extends Phaser.Scene {
     if (!this.anims.exists('idle')) {
       for (const { key, frameRate } of PLAYER_ANIMATIONS) {
         this.createOutlineTexture(key);
+        createBlueTexture(this, key, PLAYER_FRAME);
         this.anims.create({
           key,
           frames: this.anims.generateFrameNumbers(`player-${key}`),
@@ -1954,6 +2035,7 @@ export class MainScene extends Phaser.Scene {
     this.playerShadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]).setAlpha(0);
     this.raisedPlayer = this.add.image(0, 0, 'player-idle', 0).setOrigin(0.5, 1).setVisible(false);
     this.stopJump();
+    this.setCape(false);
     // Runs after the physics step, so the outline never lags behind the player.
     this.events.on('postupdate', this.updateOutline, this);
     this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
@@ -2003,7 +2085,7 @@ export class MainScene extends Phaser.Scene {
       .setScale(scale)
       .setDepth(player.depth);
     this.outline
-      .setTexture(player.texture.key.replace('player-', 'outline-'), player.frame.name)
+      .setTexture(`outline-${this.animationName}`, player.frame.name)
       .setPosition(player.x, feetY)
       .setFlipX(player.flipX)
       .setScale(scale)
@@ -2029,6 +2111,188 @@ export class MainScene extends Phaser.Scene {
       .setScale(1 - 0.4 * Phaser.Math.Clamp(rise, 0, 1))
       .setAlpha(playerShadow.alpha + Phaser.Math.Clamp(target - playerShadow.alpha, -step, step))
       .setDepth(ledge ? player.depth - 0.0002 : DEPTH.shadows);
+  }
+
+  /** Looks for another player on the same map, and shows that player from then on. */
+  private connectFriend(): void {
+    const shadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]);
+    this.friend = new Friend(this, PLAYER_FRAME.frameHeight, shadow);
+    this.notice = this.add
+      .text(this.scale.width / 2, 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#f4d873' })
+      .setStroke('#000000', 3)
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(DEPTH.notice)
+      .setAlpha(0);
+
+    const connection = new FriendConnection(this.seed, {
+      onStatus: (status) => this.setConnectionStatus(status),
+      onMessage: (message, isFromFirst) => {
+        const state = parsePlayerState(message);
+        if (state) {
+          // The first player keeps the color, and the second player takes the other one.
+          if (isFromFirst && this.isBlue === state.isBlue) {
+            this.setCape(!state.isBlue);
+          }
+          this.friendMotion.add(state, performance.now());
+        }
+      },
+      getMessage: () => this.describePlayer(),
+    });
+    this.events.on('postupdate', this.updateFriend, this);
+    this.events.once('shutdown', () => {
+      this.events.off('postupdate', this.updateFriend, this);
+      connection.close();
+    });
+  }
+
+  private setConnectionStatus(status: ConnectionStatus): void {
+    const wasConnected = this.connectionStatus === 'connected';
+    if (status !== this.connectionStatus) {
+      const text = wasConnected && status !== 'full' ? 'Your friend has left' : NOTICES[status];
+      if (text) {
+        this.tweens.killTweensOf(this.notice);
+        this.notice.setText(text).setAlpha(1);
+        this.tweens.add({ targets: this.notice, alpha: 0, delay: NOTICE_TIME, duration: 500 });
+      }
+    }
+    this.connectionStatus = status;
+    this.friendMotion.clear();
+  }
+
+  /** Changes the cape in every picture of the player. */
+  private setCape(isBlue: boolean): void {
+    this.isBlue = isBlue;
+    for (const { key } of PLAYER_ANIMATIONS) {
+      const textureKey = playerTextureKey(key, isBlue);
+      for (const [index, frame] of this.anims.get(key)!.frames.entries()) {
+        frame.textureKey = textureKey;
+        frame.frame = this.textures.getFrame(textureKey, index);
+      }
+    }
+    // The animation only changes the picture at the next frame.
+    const { name } = this.player.frame;
+    this.player.setTexture(playerTextureKey(this.animationName, isBlue), name);
+  }
+
+  /** The animation that the current picture of the player belongs to. */
+  private get animationName(): PlayerAnimation {
+    return this.player.texture.key.split('-')[1] as PlayerAnimation;
+  }
+
+  /** What the game of the friend needs to know to draw this player in either view. */
+  private describePlayer(): PlayerState {
+    const { player } = this;
+    const { frame } = player;
+    const state = {
+      time: performance.now(),
+      x: player.x,
+      animation: this.animationName,
+      frame: Number(frame.name),
+      facesRight: player.flipX,
+      isBlue: this.isBlue,
+      size: 1,
+      feetY: this.mapFeetY,
+      sortY: this.mapFeetY,
+      lane: laneAt(this.laneTop),
+      isInSideView: this.view === 'side',
+    };
+    if (this.view === 'side') {
+      const height = this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y;
+      return { ...state, height };
+    }
+    if (this.view === 'changing') {
+      const { from, to, progress } = this.changeHeights;
+      return { ...state, height: Phaser.Math.Linear(from, to, progress) };
+    }
+    const feetY = player.y + FEET_OFFSET * player.scale;
+    return {
+      ...state,
+      feetY,
+      sortY: (player.depth - DEPTH.standing) * 1000,
+      height: this.height,
+      lane: laneAt(this.ledgeBelowPlayer()?.mapY ?? feetY),
+      size: player.scale,
+    };
+  }
+
+  /** Draws the friend in the view of this game, whatever view the friend is in. */
+  private updateFriend(): void {
+    this.debugText.setText(
+      `map ${this.seed} | lane ${laneAt(this.view === 'side' ? this.laneTop : this.player.y + FEET_OFFSET) + 1} | friend: ${this.connectionStatus}`,
+    );
+    const state = this.friendMotion.at(performance.now());
+    if (!state) {
+      this.friend.hide();
+      this.friendLedge = undefined;
+      this.friendSideAlpha = 0;
+      return;
+    }
+    const { delta } = this.game.loop;
+    const { x, feetY, height } = state;
+    // The height is a little off while the friend moves between two messages.
+    const ledge = [...this.mounds, ...this.floaters]
+      .filter(
+        (candidate) =>
+          height + 2 >= this.elevationOf(candidate) &&
+          this.ledgeDistance(candidate, x, feetY - PLAYER_FEET.height / 2) < 1,
+      )
+      .sort((a, b) => a.top - b.top)[0];
+    this.friendLedge = ledge;
+    const support = this.elevationOf(ledge);
+
+    // From above.
+    const rise = Phaser.Math.Clamp(height - support, 0, DOUBLE_JUMP_HEIGHT);
+    const fall = Phaser.Math.Clamp(1 + height / FRIEND_FALL_DEPTH, 0, 1);
+    const topDownScale = state.size * fall * (1 + (JUMP_GROWTH * rise) / JUMP_HEIGHT);
+    const topDownY = feetY - Math.max(height, 0) * HEIGHT_FROM_ABOVE;
+    const ledgeY = ledge ? (ledge.image.depth - DEPTH.standing) * 1000 : 0;
+    const sortY = Math.max(feetY, state.sortY, ledgeY);
+
+    // From the side. A friend who walks in front of or behind raised ground appears on top of it.
+    const mound = this.mounds.find(
+      ({ image, shape, band }) =>
+        band === 'inside' && Math.abs(x - image.x) < (shape.width + PLAYER_BODY.width) / 2,
+    );
+    const ground = state.isInSideView ? 0 : this.elevationOf(mound);
+    this.friendGround = Phaser.Math.Linear(this.friendGround, ground, Math.min(1, delta / 60));
+    const sideHeight = state.isInSideView ? height : Math.max(height, this.friendGround);
+    const sideY = this.bandTop + GROUND_ROW * TILE - sideHeight;
+    const isInLane = state.lane === laneAt(this.laneTop);
+    const fadeStep = delta / FRIEND_FADE_TIME;
+    this.friendSideAlpha += Phaser.Math.Clamp(
+      Number(isInLane) - this.friendSideAlpha,
+      -fadeStep,
+      fadeStep,
+    );
+
+    const { tilt } = this;
+    const alpha = Phaser.Math.Linear(this.friendSideAlpha, 1, tilt);
+    let depth = DEPTH.standing + (sortY + 0.4) / 1000;
+    if (tilt === 0) {
+      depth = DEPTH.sidePlayer - 0.01;
+    } else if (tilt < 1 && sortY > this.bandTop + NEAR_SCENERY_TOP) {
+      depth += DEPTH.nearScenery - DEPTH.standing;
+    }
+    this.friend.show(state, {
+      x,
+      y: Phaser.Math.Linear(sideY, topDownY, tilt),
+      scale: Phaser.Math.Linear(state.size, topDownScale, tilt),
+      alpha,
+      depth,
+      outlineAlpha: alpha * tilt,
+      isBlue: !this.isBlue,
+    });
+    const isOverPit = !ledge && this.pits.some((pit) => this.isInsidePit(pit, x, feetY - 2));
+    this.friend.shadow
+      .setVisible(tilt > 0 && !isOverPit)
+      .setPosition(
+        x,
+        Phaser.Math.Linear(sideY, feetY - 1 - support * HEIGHT_FROM_ABOVE, tilt),
+      )
+      .setScale(1 - (0.4 * rise) / DOUBLE_JUMP_HEIGHT)
+      .setAlpha(tilt * alpha)
+      .setDepth(ledge ? depth - 0.0002 : DEPTH.shadows);
   }
 
   private respawn(): void {

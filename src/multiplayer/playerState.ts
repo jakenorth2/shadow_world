@@ -1,0 +1,55 @@
+/** Animations of the player. Each one has a sprite sheet with some frames. */
+export const ANIMATION_FRAMES = { idle: 2, walk: 6, jump: 1 } as const;
+export type PlayerAnimation = keyof typeof ANIMATION_FRAMES;
+
+/**
+ * Where a player is and what the player looks like. The position is the one on the top-down map in
+ * both views, so that every game can draw the player in its own view.
+ */
+export interface PlayerState {
+  /** Clock of the sending game, in milliseconds. */
+  time: number;
+  x: number;
+  /** Where the feet are on the map from north to south, without the height. */
+  feetY: number;
+  /** Height of the feet above the flat ground, in side-view pixels. Below 0 inside a pit. */
+  height: number;
+  /** The player is drawn in front of everything that stands north of this, in the top-down view. */
+  sortY: number;
+  lane: number;
+  isInSideView: boolean;
+  /** 1 is the normal size. The player gets smaller while falling into a pit. */
+  size: number;
+  animation: PlayerAnimation;
+  frame: number;
+  facesRight: boolean;
+  /** Whether the cape is blue instead of red. */
+  isBlue: boolean;
+}
+
+/** Checks a message from another browser, which could contain anything. */
+export function parsePlayerState(message: unknown): PlayerState | undefined {
+  if (typeof message !== 'object' || message === null) {
+    return undefined;
+  }
+  const state = message as Record<keyof PlayerState, unknown>;
+  const isBetween = (value: unknown, min: number, max: number) =>
+    typeof value === 'number' && value >= min && value <= max;
+  const { animation } = state;
+  const isValid =
+    isBetween(state.time, 0, Number.MAX_SAFE_INTEGER) &&
+    isBetween(state.x, -100, 10000) &&
+    isBetween(state.feetY, -100, 10000) &&
+    isBetween(state.height, -1000, 1000) &&
+    isBetween(state.sortY, -100, 10000) &&
+    isBetween(state.lane, 0, 100) &&
+    isBetween(state.size, 0, 2) &&
+    typeof state.isInSideView === 'boolean' &&
+    typeof state.facesRight === 'boolean' &&
+    typeof state.isBlue === 'boolean' &&
+    typeof animation === 'string' &&
+    Object.hasOwn(ANIMATION_FRAMES, animation) &&
+    Number.isInteger(state.frame) &&
+    isBetween(state.frame, 0, ANIMATION_FRAMES[animation as PlayerAnimation] - 1);
+  return isValid ? (message as PlayerState) : undefined;
+}

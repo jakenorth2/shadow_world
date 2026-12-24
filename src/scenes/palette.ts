@@ -21,6 +21,9 @@ export const SPECK_COLORS: { bright: Color; dark: Color } = {
   dark: [0x36, 0x19, 0x11],
 };
 
+/** The cape of the second player. The first player has the red cape of the artwork. */
+export const BLUE_CAPE_COLOR: Color = [0x2f, 0x86, 0xe0];
+
 /** Every color of the scenery in the side view, with the brighter color for the top-down view. */
 export const SCENERY_COLORS: readonly { side: Color; topDown: Color }[] = [
   { side: [0x4e, 0x25, 0x19], topDown: [0x69, 0x38, 0x27] },

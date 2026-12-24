@@ -21,6 +21,12 @@ Open the address that Vite prints.
 - `npm run build`: check types and build the game into `dist/`
 - `npm run preview`: serve the built game locally
 
+## Playing together
+
+Two players who open the same address, including the `?map=...` part, are on the same map and see each
+other. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
+helps the browsers to find each other, so both computers need internet access.
+
 ## Publishing
 
 Every push to `master` builds the game and publishes `dist/` to GitHub Pages, through
@@ -31,6 +37,7 @@ Source > GitHub Actions.
 
 - `src/main.ts`: Phaser configuration
 - `src/scenes/`: one file per scene
+- `src/multiplayer/`: the connection to the other player
 - `public/assets/`: images, audio and maps, loaded as `assets/<file>`
 
 ## Art credits
