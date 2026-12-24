@@ -334,7 +334,7 @@ interface Platform extends PlatformPlacement {
 }
 
 interface SceneryPiece extends SceneryPlacement {
-  /** Left edge in the side view, where the piece has to stand clear of pits and steps. */
+  /** Left edge in the side view, where the piece has to stand clear of the steps of the mounds. */
   sideX: number;
   /** Ground row that the piece stands on in the side view. */
   ground: number;
@@ -1134,13 +1134,13 @@ export class MainScene extends Phaser.Scene {
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
       feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
-    const pits = this.pits.filter(({ band }) => band === 'inside');
     const mounds = this.mounds.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
       piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
-      // Scenery behind a mound stays behind the mound, on the flat ground, instead of on top.
+      // Scenery can stand over a pit, so that the piece keeps its place from the map. Scenery behind
+      // a mound stays behind the mound, on the flat ground, instead of on top.
       const areas = layGround(
-        pits,
+        [],
         mounds.filter(({ mapY }) => mapY <= piece.floorY),
       );
       Object.assign(piece, findSideSpot(piece.frame, piece.x, areas, TILE));

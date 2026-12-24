@@ -309,6 +309,6 @@ export function findSideSpot(
       best = { sideX, ground: area.top };
     }
   }
-  // If no stretch is wide enough, let the piece reach over a pit.
+  // If no stretch is wide enough, let the piece reach over a step.
   return best.sideX === Infinity ? { sideX: x, ground: GROUND_ROW } : best;
 }
