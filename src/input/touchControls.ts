@@ -16,10 +16,11 @@ const STYLE = `
   -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .touch .pad { left: 0; bottom: 0; width: 45%; height: 62%; }
 .touch .view { left: 0; bottom: 62%; width: 24%; height: 30%; }
+.touch .character { right: 0; bottom: 62%; width: 24%; height: 30%; }
 .touch .buttons { right: 0; bottom: 0; width: 45%; height: 62%; }
 @media (orientation: portrait) {
   .touch .pad { width: 50%; height: 25%; }
-  .touch .view { bottom: 25%; width: 50%; height: 8%; }
+  .touch .view, .touch .character { bottom: 25%; width: 50%; height: 8%; }
   .touch .buttons { width: 50%; height: 25%; }
 }
 `;
@@ -58,6 +59,10 @@ export class TouchControls {
     viewButton.className = 'view';
     this.follow(viewButton, () => ['changeView']);
 
+    const characterButton = document.createElement('div');
+    characterButton.className = 'character';
+    this.follow(characterButton, () => ['changeCharacter']);
+
     // As on the NES controller, B is on the left and A is on the right.
     const buttons = document.createElement('div');
     buttons.className = 'buttons';
@@ -68,7 +73,7 @@ export class TouchControls {
       return first && first !== under ? [first, under] : [under];
     });
 
-    this.root.append(this.pad, viewButton, buttons);
+    this.root.append(this.pad, viewButton, characterButton, buttons);
     document.head.append(this.style);
     document.body.append(this.root);
     window.addEventListener('blur', this.releaseAll);

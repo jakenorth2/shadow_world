@@ -133,6 +133,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
     title: 'Bandits',
     options: creatureOptions({ banditArcher: 'archer', banditSpearman: 'spearman' }),
   },
+  { title: 'People', options: creatureOptions({ girl: 'girl' }) },
 ];
 /** The kind of an item is the title and the label from the menu. */
 const ITEM_TYPES = new Map<string, ItemType>(

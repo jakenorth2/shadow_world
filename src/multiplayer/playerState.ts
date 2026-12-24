@@ -2,6 +2,10 @@
 export const ANIMATION_FRAMES = { idle: 2, walk: 6, jump: 1, sit: 2 } as const;
 export type PlayerAnimation = keyof typeof ANIMATION_FRAMES;
 
+/** Who a player can play. */
+export const CHARACTERS = ['boy', 'girl'] as const;
+export type Character = (typeof CHARACTERS)[number];
+
 /**
  * Where a player is and what the player looks like. The position is the one on the top-down map in
  * both views, so that every game can draw the player in its own view.
@@ -31,6 +35,7 @@ export interface PlayerState {
   animation: PlayerAnimation;
   frame: number;
   facesRight: boolean;
+  character: Character;
   /** Whether the cape is blue instead of red. */
   isBlue: boolean;
 }
@@ -59,6 +64,7 @@ export function parsePlayerState(message: unknown): PlayerState | undefined {
     typeof state.isDashing === 'boolean' &&
     typeof state.facesRight === 'boolean' &&
     typeof state.isBlue === 'boolean' &&
+    CHARACTERS.some((character) => character === state.character) &&
     typeof animation === 'string' &&
     Object.hasOwn(ANIMATION_FRAMES, animation) &&
     Number.isInteger(state.frame) &&

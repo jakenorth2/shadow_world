@@ -51,7 +51,8 @@ helps the browsers to find each other, so both computers need internet access.
 An address with `?map=debug`, or with any name that starts with `debug-`, opens an empty map. In the view
 from above, a right click opens a menu that places pits, raised ground, platforms, scenery and creatures,
 or removes them. In the side view, the menu only has the creatures, which land on the ground below or
-above the pointer. The creatures move in place, and do not hurt the player. The browser remembers the
+above the pointer. The girl is under "People". The creatures walk around near their place, past pits, raised ground and
+scenery, and do not hurt the player. The browser remembers the
 map. The `B` key shows or hides the lanes and a few facts.
 
 ## Controls
@@ -63,6 +64,9 @@ map. The `B` key shows or hides the lanes and a few facts.
 | Dash | Tap a direction twice | Tap a direction twice | B (circle), or tap a direction twice |
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
+| Play the other character | C | Right side, above the jumping area | View (Share, or the small button on the left) |
+
+The browser remembers the character.
 
 The touch areas are invisible, and are off while a controller is connected.
 
@@ -84,7 +88,9 @@ Source > GitHub Actions.
 
 ## Art credits
 
-The artwork in `public/assets/` was created by Albi Lico
+The artwork in `public/assets/`, except for the folder `Girl`, was created by Albi Lico
 ([itch.io store](https://alb-pixel-store.itch.io/), Instagram: `@alb_pixel`). The artwork has its own
 license, which does not allow redistribution of the files. See
 [`public/assets/LICENSE.txt`](public/assets/LICENSE.txt).
+
+The girl in `public/assets/Girl/` follows a sketch by Jacob North.

@@ -19,8 +19,10 @@ import {
   CREATURES,
   CREATURE_DEPTH,
   findCreature,
+  type CreatureName,
   type CreaturePlacement,
 } from '../levels/creatures';
+import { CreatureRoute, type Obstacle } from '../levels/creatureRoutes';
 import {
   addDebugItem,
   createDebugItem,
@@ -58,8 +60,10 @@ import {
 import { FriendConnection, type ConnectionStatus } from '../multiplayer/connection';
 import { FriendMotion } from '../multiplayer/friendMotion';
 import {
+  CHARACTERS,
   parsePlayerState,
   ANIMATION_FRAMES,
+  type Character,
   type PlayerAnimation,
   type PlayerState,
 } from '../multiplayer/playerState';
@@ -95,8 +99,9 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
-import { Friend, createBlueTexture, playerTextureKey } from './friend';
+import { Friend, createBlueTexture, outlineTextureKey, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
+import { loadCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
 import { Fireflies } from './fireflies';
@@ -153,7 +158,7 @@ const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
   { key: 'walk', frameRate: 12 },
   { key: 'jump', frameRate: 1 },
-  // Much slower than the breathing of the standing player. The game draws these pictures.
+  // Much slower than the breathing of the standing player. The game draws these pictures of the boy.
   { key: 'sit', frameRate: 1.25 },
 ];
 /** How long the player stands still before the player sits down, in seconds. */
@@ -316,18 +321,18 @@ const HINTS = {
     'Shift: sprint',
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, up to twice more in the air',
-    'Q: change view',
+    'Q: change view, C: change character',
   ],
   gamepad: [
     'Left stick or D-pad: walk',
     'X or a trigger: sprint',
     'B: dash',
     'A: jump, up to twice more in the air',
-    'Y: change view',
+    'Y: change view, small left button: change character',
   ],
   touch: [
     'Touch the bottom left: walk, twice: dash',
-    'Above that: change view',
+    'Above that: change view, on the right: change character',
     'Bottom right, inner half: run',
     'Bottom right, outer half: jump, up to 3 times',
   ],
@@ -415,11 +420,14 @@ interface SceneryPiece extends SceneryPlacement {
   band: Band;
 }
 
-/** A living thing that stands or flies in one place. The player can walk through a creature. */
+/** A living thing. `x` and `floorY` change while the creature walks around. The player can walk through a creature. */
 interface CreaturePiece extends CreaturePlacement {
   image: Phaser.GameObjects.Sprite;
   shadow: Phaser.GameObjects.Image;
   band: Band;
+  /** The place where the creature was put, and the way around there. */
+  home: CreaturePlacement;
+  route?: CreatureRoute;
 }
 
 /** The parts of the game that belong to one item on a debug map. */
@@ -503,6 +511,8 @@ export class MainScene extends Phaser.Scene {
   private friend!: Friend;
   /** Whether this player has the blue cape. The friend always has the other color. */
   private isBlue = false;
+  /** Who this player plays. */
+  private character: Character = 'boy';
   private friendMotion = new FriendMotion();
   private connectionStatus: ConnectionStatus = 'connecting';
   /** How well the friend is visible in the side view, from 0 to 1. */
@@ -564,20 +574,24 @@ export class MainScene extends Phaser.Scene {
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
 
-    for (const { key } of PLAYER_ANIMATIONS.filter((animation) => animation.key !== 'sit')) {
-      this.load.spritesheet(
-        `player-${key}`,
-        `assets/Player/Sprite Sheet/player_${key}.png`,
-        PLAYER_FRAME,
-      );
+    for (const { key } of PLAYER_ANIMATIONS) {
+      if (key !== 'sit') {
+        const path = `assets/Player/Sprite Sheet/player_${key}.png`;
+        this.load.spritesheet(playerTextureKey('boy', key, false), path, PLAYER_FRAME);
+      }
+      const path = `assets/Girl/girl_${key}.png`;
+      this.load.spritesheet(playerTextureKey('girl', key, false), path, PLAYER_FRAME);
     }
     // So far, creatures only live on the debug maps.
     if (isDebugMap(readMapSeed())) {
-      for (const [name, { file, frameWidth, frameHeight }] of Object.entries(CREATURES)) {
-        this.load.spritesheet(`creature-${name}`, `assets/Enemies/${file}.png`, {
-          frameWidth,
-          frameHeight,
-        });
+      for (const name of Object.keys(CREATURES) as CreatureName[]) {
+        const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
+        const load = (key: string, path: string, width: number) =>
+          this.load.spritesheet(key, `assets/${folder}/${path}.png`, { frameWidth: width, frameHeight });
+        load(`creature-${name}`, file, frameWidth);
+        if (walk) {
+          load(`creature-${name}-walk`, walk.file, walk.frameWidth ?? frameWidth);
+        }
       }
     }
   }
@@ -643,6 +657,7 @@ export class MainScene extends Phaser.Scene {
     } else if (this.view === 'topDown') {
       this.updateTopDownView(time, delta / 1000);
     }
+    this.updateCreatures(delta / 1000);
 
     for (const { image, scroll } of this.backgrounds) {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
@@ -688,11 +703,13 @@ export class MainScene extends Phaser.Scene {
     this.gamepad = new GamepadKeys(keyboard);
     this.touch = new TouchControls();
     this.events.once('shutdown', () => this.touch.destroy());
-    const { jump, changeView } = this.gamepad.keys;
+    const { jump, changeView, changeCharacter } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
     changeView.on('down', () => this.changeView());
     keyboard.addKey('Q').on('down', () => this.changeView());
+    changeCharacter.on('down', () => this.changeCharacter());
+    keyboard.addKey('C').on('down', () => this.changeCharacter());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }
@@ -1571,26 +1588,7 @@ export class MainScene extends Phaser.Scene {
         .setVisible(tilt < 1);
       piece.fire?.follow(image, tilt);
     }
-    for (const { creature, image, shadow, x, floorY, band } of this.creatures) {
-      // The same as the raised ground: the lanes farther south leave through the bottom.
-      const groundY =
-        band === 'below'
-          ? floorY + TERRAIN_SLIDE * (1 - tilt)
-          : Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt);
-      const { hover = 0 } = findCreature(creature);
-      const alpha = band === 'above' ? farAlpha(floorY) : 1;
-      const isNear = tilt > 0 && tilt < 1 && floorY > this.bandTop + NEAR_SCENERY_TOP;
-      image
-        .setPosition(x, Math.round(groundY - hover * Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt)))
-        .setAlpha(alpha)
-        .setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000)
-        .setVisible(band === 'inside' || tilt > 0);
-      shadow
-        .setPosition(x, Math.round(groundY) - 1)
-        .setScale(1, tilt)
-        .setAlpha(Math.min(alpha, tilt))
-        .setVisible(tilt > 0);
-    }
+    this.creatures.forEach((creature) => this.showCreature(creature));
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
   }
@@ -2493,11 +2491,19 @@ export class MainScene extends Phaser.Scene {
 
   private createCreature(placement: CreaturePlacement): CreaturePiece {
     const { creature, x, floorY } = placement;
-    const { frameWidth, frameRate, middle, width } = findCreature(creature);
+    const { frameWidth, frameRate, middle, width, walk } = findCreature(creature);
     const key = `creature-${creature}`;
     if (!this.anims.exists(key)) {
       const frames = this.anims.generateFrameNumbers(key);
       this.anims.create({ key, frames, frameRate, repeat: -1 });
+      if (walk) {
+        this.anims.create({
+          key: `${key}-walk`,
+          frames: this.anims.generateFrameNumbers(`${key}-walk`),
+          frameRate: walk.frameRate,
+          repeat: -1,
+        });
+      }
     }
     const image = this.add.sprite(x, floorY, key).setOrigin(middle / frameWidth, 1);
     // Two creatures of the same kind do not move in step.
@@ -2505,7 +2511,101 @@ export class MainScene extends Phaser.Scene {
     const shadow = this.createShadow(`shadow-${key}`, [
       { x: 1, y: 0, width: width + 8, height: CREATURE_DEPTH + 3 },
     ]);
-    return { ...placement, image, shadow, band: 'inside' };
+    return { ...placement, image, shadow, band: 'inside', home: placement };
+  }
+
+  /** Finds the ways around for all creatures, past everything that is on the map now. */
+  private planCreatureRoutes(): void {
+    const obstacles: Obstacle[] = [
+      ...this.mounds.map(({ image, mapY, shape }) => ({
+        left: image.x - shape.width / 2,
+        right: image.x + shape.width / 2,
+        top: mapY - shape.length,
+        bottom: mapY + shape.length,
+      })),
+      ...this.scenery.flatMap((piece) =>
+        findBases(piece).map((base) => ({
+          left: piece.x + base.x,
+          right: piece.x + base.x + base.width,
+          top: piece.floorY - base.depth,
+          bottom: piece.floorY,
+        })),
+      ),
+    ];
+    for (const { item, creatures } of this.debugPieces.values()) {
+      for (const piece of creatures) {
+        const { width, height, hover = 0 } = findCreature(piece.creature);
+        // A creature never leaves the lane, so that the creature stays in the side view.
+        const lane = laneAt(piece.home.floorY);
+        const top = lane * LANE_HEIGHT;
+        piece.route = new CreatureRoute(piece.home, debugItemKey(item), {
+          obstacles,
+          pits: this.pits
+            .filter(({ mapY }) => laneAt(mapY) === lane)
+            .map((pit) => ({ left: pit.x * TILE, right: (pit.x + pit.width) * TILE })),
+          area: {
+            left: width / 2,
+            right: MAP_SIZE - width / 2,
+            top: Math.max(top + CREATURE_DEPTH, height + hover),
+            bottom: top + LANE_HEIGHT - CREATURE_DEPTH,
+          },
+        });
+      }
+    }
+  }
+
+  /** Lets the creatures walk around. */
+  private updateCreatures(seconds: number): void {
+    const time = Date.now() / 1000;
+    for (const piece of this.creatures) {
+      const { creature, image, x, floorY, route } = piece;
+      if (!route) {
+        continue;
+      }
+      const next = route.step({ x, y: floorY }, time, seconds);
+      const isWalking = next.x !== x || next.y !== floorY;
+      piece.x = next.x;
+      piece.floorY = next.y;
+      if (next.x !== x) {
+        image.setFlipX(next.x > x);
+      }
+      const { frameWidth, middle, walk } = findCreature(creature);
+      const usesWalk = walk !== undefined && isWalking;
+      image.play(`creature-${creature}${usesWalk ? '-walk' : ''}`, true);
+      // A picture is mirrored around its own middle, which is not the middle of the body.
+      const origin = usesWalk
+        ? (walk.middle ?? middle) / (walk.frameWidth ?? frameWidth)
+        : middle / frameWidth;
+      image.setOrigin(image.flipX ? 1 - origin : origin, 1);
+      this.showCreature(piece);
+    }
+  }
+
+  /** Places the picture and the shadow of a creature for the current camera tilt. */
+  private showCreature({ creature, image, shadow, x, floorY, band }: CreaturePiece): void {
+    const { tilt } = this;
+    // The same as the raised ground: the lanes farther south leave through the bottom.
+    const groundY =
+      band === 'below'
+        ? floorY + TERRAIN_SLIDE * (1 - tilt)
+        : Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt);
+    const { hover = 0 } = findCreature(creature);
+    const isInSight = band !== 'above' || tilt === 1 || floorY >= this.topDownScroll;
+    const alpha = band === 'above' ? (isInSight ? tilt : 0) : 1;
+    const isNear = tilt > 0 && tilt < 1 && floorY > this.bandTop + NEAR_SCENERY_TOP;
+    image
+      .setPosition(
+        Math.round(x),
+        Math.round(groundY - hover * Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt)),
+      )
+      .setAlpha(alpha)
+      .setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000)
+      .setVisible(band === 'inside' || tilt > 0);
+    shadow
+      .setPosition(Math.round(x), Math.round(groundY) - 1)
+      .setScale(1, tilt)
+      .setAlpha(Math.min(alpha, tilt))
+      .setVisible(tilt > 0);
   }
 
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
@@ -2629,20 +2729,22 @@ export class MainScene extends Phaser.Scene {
 
   private createPlayer(): void {
     if (!this.anims.exists('idle')) {
-      createSittingTexture(this, 'player-sit', PLAYER_FRAME);
+      createSittingTexture(this, playerTextureKey('boy', 'sit', false), PLAYER_FRAME);
       for (const { key, frameRate } of PLAYER_ANIMATIONS) {
-        this.createOutlineTexture(key);
-        createBlueTexture(this, key, PLAYER_FRAME);
+        for (const character of CHARACTERS) {
+          this.createOutlineTexture(character, key);
+          createBlueTexture(this, character, key, PLAYER_FRAME);
+        }
         this.anims.create({
           key,
-          frames: this.anims.generateFrameNumbers(`player-${key}`),
+          frames: this.anims.generateFrameNumbers(playerTextureKey('boy', key, false)),
           frameRate,
           repeat: -1,
         });
       }
     }
 
-    this.player = this.physics.add.sprite(0, 0, 'player-idle');
+    this.player = this.physics.add.sprite(0, 0, playerTextureKey('boy', 'idle', false));
     this.player.setMaxVelocity(DASH_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
@@ -2652,27 +2754,36 @@ export class MainScene extends Phaser.Scene {
     // The outline pictures have one extra row of pixels below the feet.
     const { frameHeight } = PLAYER_FRAME;
     this.outline = this.add
-      .image(0, 0, 'outline-idle', 0)
+      .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
     this.playerShadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]).setAlpha(0);
-    this.raisedPlayer = this.add.image(0, 0, 'player-idle', 0).setOrigin(0.5, 1).setVisible(false);
+    this.raisedPlayer = this.add
+      .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
+      .setOrigin(0.5, 1)
+      .setVisible(false);
     this.stopJump();
-    this.setCape(false);
+    this.setLook(loadCharacter(), false);
     // Runs after the physics step, so the outline never lags behind the player.
     this.events.on('postupdate', this.updateOutline, this);
     this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
   }
 
   /** Draws a copy of each animation frame, grown by one pixel and filled with the outline color. */
-  private createOutlineTexture(key: string): void {
+  private createOutlineTexture(character: Character, key: string): void {
     const { frameWidth, frameHeight } = PLAYER_FRAME;
-    const source = this.textures.get(`player-${key}`).getSourceImage() as HTMLImageElement;
+    const source = this.textures
+      .get(playerTextureKey(character, key, false))
+      .getSourceImage() as HTMLImageElement;
     const frameCount = source.width / frameWidth;
     // One pixel of space on every side, because the feet touch the edge of the original frame.
     const width = frameWidth + 2;
     const height = frameHeight + 2;
 
-    const texture = this.textures.createCanvas(`outline-${key}`, frameCount * width, height)!;
+    const texture = this.textures.createCanvas(
+      outlineTextureKey(character, key),
+      frameCount * width,
+      height,
+    )!;
     const context = texture.getContext();
     for (let index = 0; index < frameCount; index++) {
       for (const [x, y] of [[0, 1], [2, 1], [1, 0], [1, 2]]) {
@@ -2707,7 +2818,7 @@ export class MainScene extends Phaser.Scene {
       .setScale(scale)
       .setDepth(player.depth);
     this.outline
-      .setTexture(`outline-${this.animationName}`, player.frame.name)
+      .setTexture(outlineTextureKey(this.character, this.animationName), player.frame.name)
       .setPosition(player.x, feetY)
       .setFlipX(player.flipX)
       .setScale(scale)
@@ -2759,7 +2870,7 @@ export class MainScene extends Phaser.Scene {
         if (state) {
           // The first player keeps the color, and the second player takes the other one.
           if (isFromFirst && this.isBlue === state.isBlue) {
-            this.setCape(!state.isBlue);
+            this.setLook(this.character, !state.isBlue);
           }
           this.friendMotion.add(state, performance.now());
         }
@@ -2953,6 +3064,7 @@ export class MainScene extends Phaser.Scene {
     this.floaters = all.flatMap(({ floaters }) => floaters);
     this.scenery = all.flatMap(({ scenery }) => scenery);
     this.creatures = all.flatMap(({ creatures }) => creatures);
+    this.planCreatureRoutes();
     // The collider keeps looking at the same list.
     this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
     this.selectLane(laneAt(this.laneTop));
@@ -3019,11 +3131,18 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Changes the cape in every picture of the player. */
-  private setCape(isBlue: boolean): void {
+  private changeCharacter(): void {
+    const next = (CHARACTERS.indexOf(this.character) + 1) % CHARACTERS.length;
+    this.setLook(CHARACTERS[next], this.isBlue);
+    saveCharacter(this.character);
+  }
+
+  /** Changes the character and the cape in every picture of the player. */
+  private setLook(character: Character, isBlue: boolean): void {
+    this.character = character;
     this.isBlue = isBlue;
     for (const { key } of PLAYER_ANIMATIONS) {
-      const textureKey = playerTextureKey(key, isBlue);
+      const textureKey = playerTextureKey(character, key, isBlue);
       for (const [index, frame] of this.anims.get(key)!.frames.entries()) {
         frame.textureKey = textureKey;
         frame.frame = this.textures.getFrame(textureKey, index);
@@ -3031,7 +3150,7 @@ export class MainScene extends Phaser.Scene {
     }
     // The animation only changes the picture at the next frame.
     const { name } = this.player.frame;
-    this.player.setTexture(playerTextureKey(this.animationName, isBlue), name);
+    this.player.setTexture(playerTextureKey(character, this.animationName, isBlue), name);
   }
 
   /** The animation that the current picture of the player belongs to. */
@@ -3099,6 +3218,7 @@ export class MainScene extends Phaser.Scene {
       animation: this.animationName,
       frame: Number(frame.name),
       facesRight: player.flipX,
+      character: this.character,
       isBlue: this.isBlue,
       size: 1,
       feetY: this.mapFeetY,
