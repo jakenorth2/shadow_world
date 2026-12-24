@@ -42,7 +42,7 @@ lanes and a few facts.
 | Jump, and again in the air | Space, in the side view also up | A (cross) |
 | Dash | Tap a direction twice | B (circle), or tap a direction twice |
 | Sprint | Shift | X (square) or a trigger |
-| Change the view | 1 | Y (triangle) |
+| Change the view | Q | Y (triangle) |
 
 Some browsers only allow controllers on `https://` addresses and on `localhost`.
 

@@ -268,7 +268,7 @@ const HINTS = {
     'Shift: sprint',
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, again in the air: double jump',
-    '1: change view',
+    'Q: change view',
   ],
   gamepad: [
     'Left stick or D-pad: walk',
@@ -581,7 +581,7 @@ export class MainScene extends Phaser.Scene {
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
     changeView.on('down', () => this.changeView());
-    keyboard.addKey('ONE').on('down', () => this.changeView());
+    keyboard.addKey('Q').on('down', () => this.changeView());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }
