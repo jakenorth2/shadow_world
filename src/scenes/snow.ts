@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import type { SnowSettings } from '../levels/worlds';
 import { HEIGHT_FROM_ABOVE } from './drawMound';
 import { SNOW_COLOR, toCss } from './palette';
+import { Wind } from './wind';
 
 /** Share of the flakes that fall far away, behind the scenery and the ground of the side view. */
 const FAR_SHARE = 0.35;
@@ -23,6 +24,9 @@ const SWING = { min: 5, max: 13 };
 const SWING_TIME = { min: 2.4, max: 4.4 };
 /** How much a flake slows down at the turns of the zigzag, and speeds up in between, from 0 to 1. */
 const GLIDE = 0.65;
+
+/** How quickly the flakes follow a change of the wind, from slow to quick, per second. */
+const WIND_RESPONSE = { min: 1.2, max: 3.5 };
 
 /** How long a flake lies on the ground before the flake has melted, in seconds. */
 const MELT_TIME = 1.6;
@@ -53,6 +57,9 @@ interface Flake {
   speed: number;
   swing: number;
   swingTime: number;
+  /** The wind that the flake feels. A gust does not reach all the flakes at the same moment. */
+  wind: number;
+  windResponse: number;
   /** Where the flake is in the zigzag, in radians. */
   phase: number;
   /** Time since the landing, in seconds, or undefined in the air. */
@@ -82,7 +89,7 @@ const wrap = (value: number, start: number, size: number) =>
 /** Falling snow. Without wind, the flakes sink in a slow zigzag. Wind carries them off to the side. */
 export class Snow {
   private flakes: Flake[];
-  private time = 0;
+  private readonly wind: Wind;
   /** Height at which the flakes start, just above the window of the side view. */
   private readonly startHeight: number;
   /** Height of the part of the map that has flakes. Some land below the window, but fall inside. */
@@ -90,10 +97,11 @@ export class Snow {
 
   constructor(
     scene: Phaser.Scene,
-    private readonly settings: SnowSettings,
+    settings: SnowSettings,
     private readonly size: { width: number; height: number; ground: number },
     private readonly depths: { far: number; near: number; landed: number },
   ) {
+    this.wind = new Wind(settings);
     this.startHeight = size.ground + 6;
     this.floorHeight = size.height + this.startHeight * HEIGHT_FROM_ABOVE;
     for (const { key, rows } of SHAPES) {
@@ -129,6 +137,8 @@ export class Snow {
         speed: (isFar ? 0.6 : 0.85 + 0.2 * shape) * between(0.8, 1.2),
         swing: between(SWING.min, SWING.max) * (isFar ? 0.6 : 1),
         swingTime: between(SWING_TIME.min, SWING_TIME.max),
+        wind: this.wind.strength,
+        windResponse: between(WIND_RESPONSE.min, WIND_RESPONSE.max),
         phase: Math.random() * 2 * Math.PI,
       };
     });
@@ -137,14 +147,13 @@ export class Snow {
   update(delta: number, view: SnowView): void {
     // After a pause, the snow goes on where the snow was.
     const seconds = Math.min(delta, 0.1);
-    this.time += seconds;
-    const { wind } = this.settings;
-    const force = Math.abs(wind);
-    // From 1 without wind to almost 0 in a storm.
-    const calm = 1 / (1 + (WIND_STRAIGHTENS * force) ** 2);
-    const gust = 1 + 0.3 * Math.sin(this.time * 0.5) + 0.15 * Math.sin(this.time * 1.3);
+    this.wind.update(seconds);
 
     for (const flake of this.flakes) {
+      flake.wind += (this.wind.strength - flake.wind) * Math.min(1, flake.windResponse * seconds);
+      const force = Math.abs(flake.wind);
+      // From 1 without wind to almost 0 in a storm.
+      const calm = 1 / (1 + (WIND_STRAIGHTENS * force) ** 2);
       if (flake.landed !== undefined) {
         flake.landed += seconds;
         if (flake.landed >= MELT_TIME) {
@@ -152,7 +161,7 @@ export class Snow {
         }
       } else {
         flake.phase += (seconds * 2 * Math.PI) / flake.swingTime;
-        flake.x += wind * WIND_SPEED * gust * flake.speed * seconds;
+        flake.x += flake.wind * WIND_SPEED * flake.speed * seconds;
         // A flake almost stops at each turn, and glides down between the turns.
         const glide = 1 + GLIDE * calm * Math.cos(2 * flake.phase);
         flake.height -= FALL_SPEED * flake.speed * (1 + WIND_FALL * force) * glide * seconds;

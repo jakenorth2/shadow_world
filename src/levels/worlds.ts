@@ -15,9 +15,14 @@ export interface SnowSettings {
   /**
    * Strength of the wind. At 0 the flakes sink to the ground in a slow zigzag. The stronger the wind,
    * the straighter and faster they fly: 0.3 is a breeze, and 1 is a storm. Below 0 the wind blows to
-   * the left.
+   * the left. Every few seconds, the wind changes to another strength between `calm` and `breeze`.
    */
-  wind: number;
+  calm: number;
+  breeze: number;
+  /** Strength of the wind at the height of an average gust. */
+  gust: number;
+  /** Average time from one gust to the next, in seconds. The real time is random. */
+  gustEvery: number;
 }
 
 /** Times of the giant in the background, in seconds. The time stands still in the view from above. */
@@ -137,10 +142,13 @@ const COUNTRY: World = {
   },
 };
 
-/** The weather in the mountains. Change these two numbers for more snow or a stronger wind. */
+/** The weather in the mountains. Change these numbers for more snow or a stronger wind. */
 const MOUNTAIN_SNOW: SnowSettings = {
   flakes: 140,
-  wind: .3,
+  calm: 0.03,
+  breeze: 0.3,
+  gust: 1.3,
+  gustEvery: 10,
 };
 
 /** The giant skeleton behind the mountains. A longer crossing makes the giant slower. */
