@@ -12,6 +12,15 @@ const pick = <T>(country: T, mountain: T, swamp: T): T => ({ country, mountain, 
 export const GROUND_COLOR: Color = pick<Color>([0x3a, 0x1e, 0x14], [0x18, 0x26, 0x40], [0x14, 0x26, 0x16]);
 /** Most of the grass, and the sides of the mounds. */
 export const DIRT_COLOR: Color = pick<Color>([0x4e, 0x25, 0x19], [0x26, 0x3c, 0x62], [0x24, 0x42, 0x1e]);
+/** Bare dirt on the ground: patches and paths, a little lighter than the ground. */
+export const DIRT_PATCH_COLOR: Color = pick<Color>([0x4b, 0x2a, 0x1c], [0x25, 0x35, 0x50], [0x29, 0x36, 0x1c]);
+/** The worn middle of the large patches. */
+export const DIRT_PATCH_INNER_COLOR: Color = pick<Color>([0x54, 0x31, 0x21], [0x2c, 0x3e, 0x5a], [0x31, 0x3e, 0x20]);
+/** The rare specks around the edge of the dirt. */
+export const DIRT_SPECK_COLORS: { light: Color; dark: Color } = {
+  light: pick<Color>([0x86, 0x58, 0x3c], [0x5c, 0x78, 0x9c], [0x62, 0x72, 0x3c]),
+  dark: pick<Color>([0x22, 0x10, 0x0a], [0x0c, 0x14, 0x26], [0x0a, 0x14, 0x0a]),
+};
 /** The bottom of the pits, which is darker than the ground. */
 export const PIT_COLOR: Color = pick<Color>([0x18, 0x0b, 0x07], [0x06, 0x0a, 0x16], [0x05, 0x0e, 0x08]);
 /** Outlines and the rim of the pits: the orange or the light blue of the side view's sky. */

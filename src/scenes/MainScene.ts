@@ -88,6 +88,7 @@ import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
 import { Fireflies } from './fireflies';
+import { GroundDirt, type PathArea } from './groundDirt';
 import { Snow, type SnowView } from './snow';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
@@ -314,6 +315,7 @@ const DEPTH = {
   background: 0,
   farSnow: 0.5,
   floor: 1,
+  groundDirt: 1.5,
   shadows: 2,
   groundLight: 2.5,
   groundPattern: 2.8,
@@ -433,6 +435,8 @@ export class MainScene extends Phaser.Scene {
   private mounds: Mound[] = [];
   private floaters: Platform[] = [];
   /** Grass on the top-down floor. A blitter draws many small pictures at once. */
+  /** Patches and paths of bare dirt on the floor of the top-down view. */
+  private groundDirt?: Phaser.GameObjects.Image;
   private tufts: { image: Phaser.GameObjects.Image; footY: number }[] = [];
   /** The ground in the side view, with the pits and mounds in the current band. */
   private groundAreas: GroundArea[] = [];
@@ -555,6 +559,8 @@ export class MainScene extends Phaser.Scene {
     this.createGrass();
     seedRandom(`${seed}/scenery`);
     this.createScenery();
+    seedRandom(`${seed}/dirt`);
+    this.createGroundDirt();
     this.createDebugLayer();
     this.createTiles();
     this.selectLane(laneAt(this.mapFeetY));
@@ -1420,6 +1426,15 @@ export class MainScene extends Phaser.Scene {
     }
     this.drawLedges(tilt);
 
+    // The dirt lies flat on the floor. Farther north than the floor, there is only sky.
+    const floorStart = tilt === 1 ? 0 : Math.max(0, Math.min(this.topDownScroll, this.laneTop));
+    this.groundDirt
+      ?.setY(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, 0, tilt))
+      .setScale(1, tilt)
+      .setCrop(0, floorStart, MAP_SIZE, MAP_SIZE - floorStart)
+      .setAlpha(tilt)
+      .setVisible(tilt > 0);
+
     // The grass spreads out with the floor, so only the part in the window may show on the way.
     const isInWindow = (y: number) =>
       y >= this.topDownScroll && y <= this.topDownScroll + LEVEL_PIXEL_HEIGHT;
@@ -1981,6 +1996,52 @@ export class MainScene extends Phaser.Scene {
         return { image: image.setOrigin(0, TILE / (TILE + GRASS_SPECK_ROOM)), footY };
       },
     );
+  }
+
+  /** Draws patches and paths of dirt that lead around everything else, and thins out the grass there. */
+  private createGroundDirt(): void {
+    if (this.debugMap) {
+      return;
+    }
+    const coverPicture = ({ image }: { image: Phaser.GameObjects.Image }): PathArea => {
+      const { left, right, top, bottom } = image.getBounds();
+      return { left, right, top, bottom };
+    };
+    // Some platforms, such as the stone vaults, reach down to the ground.
+    const standing = this.floaters.filter((platform) => platform.shape.drop >= this.elevationOf(platform));
+    const dirt = new GroundDirt(MAP_SIZE, {
+      blocked: [
+        ...[...this.pits, ...this.mounds, ...standing].map(({ x, width, mapY }) => ({
+          left: x * TILE,
+          right: (x + width) * TILE,
+          top: mapY - (width * TILE * OVAL_FLATNESS) / 2,
+          bottom: mapY + (width * TILE * OVAL_FLATNESS) / 2,
+        })),
+        ...this.scenery.map(({ frame, x, floorY, baseDepth }) => ({
+          left: x + Math.min(...SCENERY_BASES[frame].map((base) => base.x)),
+          right: x + Math.max(...SCENERY_BASES[frame].map((base) => base.x + base.width)),
+          top: floorY - baseDepth,
+          bottom: floorY,
+        })),
+      ],
+      covered: [...this.mounds, ...this.scenery].map(coverPicture),
+    });
+    const key = 'ground-dirt';
+    if (this.textures.exists(key)) {
+      this.textures.remove(key);
+    }
+    const texture = this.textures.createCanvas(key, MAP_SIZE, MAP_SIZE)!;
+    dirt.draw(texture.getContext());
+    texture.refresh();
+    this.groundDirt = this.add.image(0, 0, key).setOrigin(0).setDepth(DEPTH.groundDirt);
+
+    this.tufts = this.tufts.filter(({ image, footY }) => {
+      const isBare = dirt.isBare(image.x + image.width / 2, footY - 2);
+      if (isBare) {
+        image.destroy();
+      }
+      return !isBare;
+    });
   }
 
   /** Creates the things that only debug mode shows: bright lines between the lanes, and some facts. */
