@@ -36,13 +36,15 @@ lanes and a few facts.
 
 ## Controls
 
-| Action | Keyboard | Controller, such as the Backbone |
-| --- | --- | --- |
-| Walk | Arrow keys or WASD | Left stick or D-pad |
-| Jump, and again in the air | Space, in the side view also up | A (cross) |
-| Dash | Tap a direction twice | B (circle), or tap a direction twice |
-| Sprint | Shift | X (square) or a trigger |
-| Change the view | Q | Y (triangle) |
+| Action | Keyboard | Phone or tablet | Controller, such as the Backbone |
+| --- | --- | --- | --- |
+| Walk | Arrow keys or WASD | Bottom left | Left stick or D-pad |
+| Jump, and again in the air | Space, in the side view also up | Bottom right, outer half | A (cross) |
+| Dash | Tap a direction twice | Tap a direction twice | B (circle), or tap a direction twice |
+| Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
+| Change the view | Q | Left side, above the walking area | Y (triangle) |
+
+The touch areas are invisible, and are off while a controller is connected.
 
 Some browsers only allow controllers on `https://` addresses and on `localhost`.
 
@@ -57,7 +59,7 @@ Source > GitHub Actions.
 - `src/main.ts`: Phaser configuration
 - `src/scenes/`: one file per scene
 - `src/multiplayer/`: the connection to the other player
-- `src/input/`: the game controller
+- `src/input/`: the game controller and the touch controls
 - `public/assets/`: images, audio and maps, loaded as `assets/<file>`
 
 ## Art credits

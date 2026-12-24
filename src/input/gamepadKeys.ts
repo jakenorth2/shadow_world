@@ -1,7 +1,7 @@
 import * as Phaser from 'phaser';
 
 const ACTIONS = ['up', 'down', 'left', 'right', 'jump', 'dash', 'sprint', 'changeView'] as const;
-type Action = (typeof ACTIONS)[number];
+export type Action = (typeof ACTIONS)[number];
 
 /** Button numbers of the standard gamepad layout, which the Backbone and most others use. */
 const BUTTONS: Record<Action, readonly number[]> = {
@@ -32,8 +32,8 @@ const STICK_OFF = 0.3;
 const TRIGGER_ON = 0.3;
 
 /**
- * Makes the buttons of a game controller look like keys of the keyboard, so that the game can treat
- * both in the same way.
+ * Makes the buttons of a game controller and the touch controls look like keys of the keyboard, so
+ * that the game can treat all of them in the same way.
  */
 export class GamepadKeys {
   readonly keys: Record<Action, Phaser.Input.Keyboard.Key>;
@@ -48,13 +48,16 @@ export class GamepadKeys {
     ) as GamepadKeys['keys'];
   }
 
-  /** Reads the controllers. Has to run once per frame, because a browser sends no button events. */
-  update(): void {
+  /**
+   * Reads the controllers. Has to run once per frame, because a browser sends no button events.
+   * `touched` has the actions of the touch controls, and whether a new tap started each of them.
+   */
+  update(touched: ReadonlyMap<Action, boolean>): void {
     // Browsers without support, or without a secure address, may not have the function.
     const pads = (navigator.getGamepads?.() ?? []).filter((pad) => pad?.connected) as Gamepad[];
     this.isConnected = pads.length > 0;
     for (const action of ACTIONS) {
-      const isHeld = pads.some((pad) => this.isPressed(pad, action));
+      const isHeld = touched.has(action) || pads.some((pad) => this.isPressed(pad, action));
       if (isHeld === this.held.has(action)) {
         continue;
       }
@@ -63,6 +66,10 @@ export class GamepadKeys {
       if (isHeld) {
         this.held.add(action);
         this.keys[action].onDown(event);
+        if (touched.get(action) === false) {
+          // Reading the key press also clears it, so that a slide does not count as a tap.
+          Phaser.Input.Keyboard.JustDown(this.keys[action]);
+        }
       } else {
         this.held.delete(action);
         this.keys[action].onUp(event);

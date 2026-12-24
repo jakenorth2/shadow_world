@@ -31,6 +31,7 @@ import {
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { GamepadKeys } from '../input/gamepadKeys';
+import { TouchControls } from '../input/touchControls';
 import {
   OVAL_FLATNESS,
   findSideSpot,
@@ -277,6 +278,12 @@ const HINTS = {
     'A: jump, again in the air: double jump',
     'Y: change view',
   ],
+  touch: [
+    'Touch the bottom left: walk, twice: dash',
+    'Above that: change view',
+    'Bottom right, inner half: run',
+    'Bottom right, outer half: jump, again: double jump',
+  ],
 };
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
 const DEPTH = {
@@ -390,6 +397,7 @@ export class MainScene extends Phaser.Scene {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
   private gamepad!: GamepadKeys;
+  private touch!: TouchControls;
   /** Every key that jumps in the side view. */
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
@@ -577,6 +585,8 @@ export class MainScene extends Phaser.Scene {
       Phaser.Input.Keyboard.Key
     >;
     this.gamepad = new GamepadKeys(keyboard);
+    this.touch = new TouchControls();
+    this.events.once('shutdown', () => this.touch.destroy());
     const { jump, changeView } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
@@ -587,14 +597,20 @@ export class MainScene extends Phaser.Scene {
   }
 
   private updateHint(): void {
-    const lines = this.gamepad.isConnected ? HINTS.gamepad : HINTS.keyboard;
+    const isTouch = this.touch.isAvailable && !this.gamepad.isConnected;
+    let lines = isTouch ? HINTS.touch : HINTS.keyboard;
+    if (this.gamepad.isConnected) {
+      lines = HINTS.gamepad;
+    }
     this.hint.setText(this.debugMap ? [...lines, 'Right click, from above: place things'] : lines);
   }
 
   private updateGamepad(): void {
     const wasConnected = this.gamepad.isConnected;
-    this.gamepad.update();
+    this.gamepad.update(this.touch.read());
     if (this.gamepad.isConnected !== wasConnected) {
+      // A controller such as the Backbone needs no buttons on the screen.
+      this.touch.setVisible(!this.gamepad.isConnected);
       this.updateHint();
     }
   }
@@ -935,6 +951,7 @@ export class MainScene extends Phaser.Scene {
     const target = this.view === 'side' ? 'topDown' : 'side';
     this.view = 'changing';
     this.debugMenu?.close();
+    this.touch.setView(target);
     this.stopDash();
     this.player.setVelocity(0, 0);
     this.player.body.enable = false;
