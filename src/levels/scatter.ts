@@ -97,7 +97,7 @@ export function scatterTerrain(mapSize: number, laneHeight: number, tileSize: nu
   return { pits, mounds };
 }
 
-/** Scatters the floating platforms over a square map, and adds the ones in the middle of wide pits. */
+/** Scatters the floating platforms over a square map, and adds the ones in the middle of most wide pits. */
 export function scatterPlatforms(
   mapSize: number,
   laneHeight: number,
@@ -133,8 +133,11 @@ export function scatterPlatforms(
     }
   }
 
+  const emptyPits = { ...WORLD.emptyPitCounts };
   for (const { x, width, top, mapY } of pits) {
-    if (width in WORLD.pitPlatforms) {
+    if (emptyPits[width] > 0) {
+      emptyPits[width]--;
+    } else if (width in WORLD.pitPlatforms) {
       const { type, offset } = WORLD.pitPlatforms[width];
       placements.push({ type, x: x + offset, width: widthOf(type), top: top - 1, mapY });
     }

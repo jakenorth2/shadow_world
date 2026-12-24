@@ -58,8 +58,10 @@ export interface World {
   moundCounts: { width: number; rows: number; count: number }[];
   /** How many pits of each width (in tiles) to scatter over the top-down map. */
   pitCounts: { width: number; count: number }[];
-  /** Platforms that float in the middle of pits that are too wide to jump across. */
+  /** Platforms that float in the middle of wide pits. Crossing without one takes a double jump. */
   pitPlatforms: Record<number, { type: PlatformType; offset: number }>;
+  /** How many of the pits of each width stay empty, without that platform. */
+  emptyPitCounts: Record<number, number>;
   /**
    * Floating platforms to scatter over the map. A group stays together, and `offset` is the distance
    * from the left end of the group. The high platforms (row 6) are out of reach from the ground, so
@@ -102,6 +104,7 @@ const COUNTRY: World = {
     6: { type: 'wide', offset: 1 },
     8: { type: 'wide', offset: 2 },
   },
+  emptyPitCounts: { 6: 2, 8: 1 },
   platformGroups: [
     {
       count: 5,
@@ -181,6 +184,7 @@ const MOUNTAIN: World = {
     6: { type: 'vault', offset: 1 },
     8: { type: 'trestle', offset: 1 },
   },
+  emptyPitCounts: { 6: 2, 8: 1 },
   // The vaults (row 9) stand on the ground.
   platformGroups: [
     {
@@ -257,6 +261,7 @@ const SWAMP: World = {
     6: { type: 'log', offset: 2 },
     8: { type: 'walkway', offset: 2 },
   },
+  emptyPitCounts: { 6: 3, 8: 2 },
   platformGroups: [
     {
       count: 5,
