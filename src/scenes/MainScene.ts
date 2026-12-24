@@ -16,6 +16,12 @@ import {
   type GroundArea,
 } from '../levels/level1';
 import {
+  CREATURES,
+  CREATURE_DEPTH,
+  findCreature,
+  type CreaturePlacement,
+} from '../levels/creatures';
+import {
   addDebugItem,
   createDebugItem,
   debugItemKey,
@@ -409,6 +415,13 @@ interface SceneryPiece extends SceneryPlacement {
   band: Band;
 }
 
+/** A living thing that stands or flies in one place. The player can walk through a creature. */
+interface CreaturePiece extends CreaturePlacement {
+  image: Phaser.GameObjects.Sprite;
+  shadow: Phaser.GameObjects.Image;
+  band: Band;
+}
+
 /** The parts of the game that belong to one item on a debug map. */
 interface DebugPieces {
   item: DebugItem;
@@ -416,6 +429,7 @@ interface DebugPieces {
   mounds: Mound[];
   floaters: Platform[];
   scenery: SceneryPiece[];
+  creatures: CreaturePiece[];
 }
 
 const MAP_SIZES = { mapSize: MAP_SIZE, laneHeight: LANE_HEIGHT, tileSize: TILE };
@@ -447,6 +461,7 @@ export class MainScene extends Phaser.Scene {
   private jumpKeys: Phaser.Input.Keyboard.Key[] = [];
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
   private scenery: SceneryPiece[] = [];
+  private creatures: CreaturePiece[] = [];
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
@@ -556,9 +571,19 @@ export class MainScene extends Phaser.Scene {
         PLAYER_FRAME,
       );
     }
+    // So far, creatures only live on the debug maps.
+    if (isDebugMap(readMapSeed())) {
+      for (const [name, { file, frameWidth, frameHeight }] of Object.entries(CREATURES)) {
+        this.load.spritesheet(`creature-${name}`, `assets/Enemies/${file}.png`, {
+          frameWidth,
+          frameHeight,
+        });
+      }
+    }
   }
 
   create(): void {
+    this.creatures = [];
     this.behindScenery = false;
     this.stillTime = 0;
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
@@ -678,7 +703,7 @@ export class MainScene extends Phaser.Scene {
     if (this.gamepad.isConnected) {
       lines = HINTS.gamepad;
     }
-    this.hint.setText(this.debugMap ? [...lines, 'Right click, from above: place things'] : lines);
+    this.hint.setText(this.debugMap ? [...lines, 'Right click: place creatures, from above everything'] : lines);
   }
 
   private updateGamepad(): void {
@@ -1260,6 +1285,9 @@ export class MainScene extends Phaser.Scene {
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
       feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
+    for (const creature of this.creatures) {
+      creature.band = findBand(creature.floorY, this.laneTop + LANE_HEIGHT);
+    }
     const pits = this.pits.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
       piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
@@ -1542,6 +1570,26 @@ export class MainScene extends Phaser.Scene {
         .setDepth(image.depth + 0.0003)
         .setVisible(tilt < 1);
       piece.fire?.follow(image, tilt);
+    }
+    for (const { creature, image, shadow, x, floorY, band } of this.creatures) {
+      // The same as the raised ground: the lanes farther south leave through the bottom.
+      const groundY =
+        band === 'below'
+          ? floorY + TERRAIN_SLIDE * (1 - tilt)
+          : Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt);
+      const { hover = 0 } = findCreature(creature);
+      const alpha = band === 'above' ? farAlpha(floorY) : 1;
+      const isNear = tilt > 0 && tilt < 1 && floorY > this.bandTop + NEAR_SCENERY_TOP;
+      image
+        .setPosition(x, Math.round(groundY - hover * Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt)))
+        .setAlpha(alpha)
+        .setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000)
+        .setVisible(band === 'inside' || tilt > 0);
+      shadow
+        .setPosition(x, Math.round(groundY) - 1)
+        .setScale(1, tilt)
+        .setAlpha(Math.min(alpha, tilt))
+        .setVisible(tilt > 0);
     }
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
@@ -2443,6 +2491,23 @@ export class MainScene extends Phaser.Scene {
     return piece;
   }
 
+  private createCreature(placement: CreaturePlacement): CreaturePiece {
+    const { creature, x, floorY } = placement;
+    const { frameWidth, frameRate, middle, width } = findCreature(creature);
+    const key = `creature-${creature}`;
+    if (!this.anims.exists(key)) {
+      const frames = this.anims.generateFrameNumbers(key);
+      this.anims.create({ key, frames, frameRate, repeat: -1 });
+    }
+    const image = this.add.sprite(x, floorY, key).setOrigin(middle / frameWidth, 1);
+    // Two creatures of the same kind do not move in step.
+    image.play({ key, startFrame: randomInteger(0, this.anims.get(key)!.frames.length - 1) });
+    const shadow = this.createShadow(`shadow-${key}`, [
+      { x: 1, y: 0, width: width + 8, height: CREATURE_DEPTH + 3 },
+    ]);
+    return { ...placement, image, shadow, band: 'inside' };
+  }
+
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
   private createSceneryBases(placement: SceneryPlacement): Phaser.GameObjects.Zone[] {
     const { x, floorY } = placement;
@@ -2731,8 +2796,8 @@ export class MainScene extends Phaser.Scene {
     const { canvas } = this.game;
     const openMenu = (event: MouseEvent) => {
       event.preventDefault();
-      if (this.view !== 'topDown') {
-        this.showNotice('Change to the view from above to place things');
+      const isSide = this.view === 'side';
+      if (!isSide && this.view !== 'topDown') {
         return;
       }
       const area = canvas.getBoundingClientRect();
@@ -2741,7 +2806,9 @@ export class MainScene extends Phaser.Scene {
       const y = scrollY + ((event.clientY - area.top) / area.height) * this.scale.height;
       const item = this.debugItemAt(x, y);
       menu.open(event.clientX, event.clientY, {
-        onPlace: (kind) => this.placeDebugItem(kind, x, y),
+        onlyCreatures: isSide,
+        onPlace: (kind) =>
+          isSide ? this.placeCreatureInLane(kind, x) : this.placeDebugItem(kind, x, y),
         removable: item && {
           label: item.kind.replace('/', ', ').toLowerCase(),
           onRemove: () =>
@@ -2749,7 +2816,7 @@ export class MainScene extends Phaser.Scene {
               items.filter((other) => debugItemKey(other) !== debugItemKey(item)),
             ),
         },
-        onClear: () => this.changeDebugMap(() => []),
+        onClear: isSide ? undefined : () => this.changeDebugMap(() => []),
       });
     };
     canvas.addEventListener('contextmenu', openMenu);
@@ -2760,14 +2827,25 @@ export class MainScene extends Phaser.Scene {
     });
   }
 
-  /** The item whose picture is on top at a point on the top-down map. */
+  /**
+   * The item whose picture is on top at a point on the top-down map. In the side view, only creatures
+   * count.
+   */
   private debugItemAt(x: number, y: number): DebugItem | undefined {
+    const isTopDown = this.view === 'topDown';
     const hits = [...this.debugPieces.values()].flatMap(({ item, ...pieces }) => [
-      ...pieces.pits
+      ...(isTopDown ? pieces.pits : [])
         .filter((pit) => this.isInsidePit(pit, x, y))
         .map(({ image }) => ({ item, depth: image.depth })),
-      ...[...pieces.mounds, ...pieces.floaters, ...pieces.scenery]
+      ...(isTopDown ? [...pieces.mounds, ...pieces.floaters, ...pieces.scenery] : [])
         .filter(({ image }) => image.getBounds().contains(x, y))
+        .map(({ image }) => ({ item, depth: image.depth })),
+      // The frames of the creatures are much larger than the creatures.
+      ...pieces.creatures
+        .filter(({ creature, image }) => {
+          const { width, height } = findCreature(creature);
+          return image.visible && Math.abs(x - image.x) <= width / 2 && y <= image.y && y >= image.y - height;
+        })
         .map(({ image }) => ({ item, depth: image.depth })),
     ]);
     return hits.sort((a, b) => b.depth - a.depth)[0]?.item;
@@ -2781,6 +2859,36 @@ export class MainScene extends Phaser.Scene {
     } else {
       this.showNotice('No room here in this lane');
     }
+  }
+
+  /**
+   * Places a creature on the ground of the side view. On the map, the creature stands as near as the
+   * player or nearer, in front of everything that would hide the creature.
+   */
+  private placeCreatureInLane(kind: string, x: number): void {
+    const end = this.laneTop + LANE_HEIGHT - 1;
+    const obstacles = [
+      ...this.scenery
+        .filter(({ image, band }) => band === 'inside' && x > image.x && x < image.x + image.width)
+        .map(({ floorY }) => floorY),
+      ...this.mounds
+        .filter(({ image, band }) => band === 'inside' && Math.abs(x - image.x) < image.width / 2)
+        .map(({ mapY, shape }) => mapY + shape.length),
+    ];
+    const front = Math.min(end, Math.max(this.mapFeetY, ...obstacles.map((y) => y + CREATURE_DEPTH + 1)));
+    const spots: number[] = [];
+    for (let y = front; y <= end; y += CREATURE_DEPTH) {
+      spots.push(y);
+    }
+    for (let y = front - CREATURE_DEPTH; y > this.laneTop; y -= CREATURE_DEPTH) {
+      spots.push(y);
+    }
+    const free = spots.find((y) => {
+      const item = createDebugItem(kind, x, y, MAP_SIZES);
+      return laneAt(item.y) === laneAt(this.laneTop) && addDebugItem(this.debugMap!.items, item, MAP_SIZES);
+    });
+    // Without a free spot, this shows why nothing happens.
+    this.placeDebugItem(kind, x, free ?? front);
   }
 
   private changeDebugMap(change: (items: DebugItem[]) => DebugItem[]): void {
@@ -2826,7 +2934,7 @@ export class MainScene extends Phaser.Scene {
     for (const [key, item] of added) {
       // The same item gets the same random details for both players.
       seedRandom(key);
-      const { pits, mounds, platforms, scenery } = expandDebugItem(item);
+      const { pits, mounds, platforms, scenery, creatures } = expandDebugItem(item);
       this.debugPieces.set(key, {
         item,
         pits: pits.map((placement) => this.createPit(placement)),
@@ -2835,6 +2943,7 @@ export class MainScene extends Phaser.Scene {
           this.createFloater(placement, `debug-${key}`, random() < 0.5),
         ),
         scenery: scenery.map((placement) => this.createSceneryPiece(placement)),
+        creatures: creatures.map((placement) => this.createCreature(placement)),
       });
     }
 
@@ -2843,6 +2952,7 @@ export class MainScene extends Phaser.Scene {
     this.mounds = all.flatMap(({ mounds }) => mounds);
     this.floaters = all.flatMap(({ floaters }) => floaters);
     this.scenery = all.flatMap(({ scenery }) => scenery);
+    this.creatures = all.flatMap(({ creatures }) => creatures);
     // The collider keeps looking at the same list.
     this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
     this.selectLane(laneAt(this.laneTop));
@@ -2854,7 +2964,11 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private removeDebugPieces({ pits, mounds, floaters, scenery }: DebugPieces): void {
+  private removeDebugPieces({ pits, mounds, floaters, scenery, creatures }: DebugPieces): void {
+    for (const { image, shadow } of creatures) {
+      image.destroy();
+      shadow.destroy();
+    }
     for (const { image, wall, texture } of pits) {
       image.destroy();
       wall.destroy();

@@ -49,9 +49,10 @@ helps the browsers to find each other, so both computers need internet access.
 ## Debug map
 
 An address with `?map=debug`, or with any name that starts with `debug-`, opens an empty map. In the view
-from above, a right click opens a menu that places pits, raised ground, platforms and scenery, or removes
-them. The browser remembers the map. The `B` key shows or hides the
-lanes and a few facts.
+from above, a right click opens a menu that places pits, raised ground, platforms, scenery and creatures,
+or removes them. In the side view, the menu only has the creatures, which land on the ground below or
+above the pointer. The creatures move in place, and do not hurt the player. The browser remembers the
+map. The `B` key shows or hides the lanes and a few facts.
 
 ## Controls
 

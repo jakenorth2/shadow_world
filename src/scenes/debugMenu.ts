@@ -12,10 +12,12 @@ const STYLE = `
 `;
 
 interface Choices {
+  /** Offers only the creatures, for the side view. */
+  onlyCreatures?: boolean;
   onPlace: (kind: string) => void;
   /** The item under the pointer, if any. */
   removable?: { label: string; onRemove: () => void };
-  onClear: () => void;
+  onClear?: () => void;
 }
 
 /** The menu that a right click on a debug map opens. */
@@ -39,7 +41,7 @@ export class DebugMenu {
   }
 
   /** Opens the menu at a point in the window. */
-  open(x: number, y: number, { onPlace, removable, onClear }: Choices): void {
+  open(x: number, y: number, { onlyCreatures, onPlace, removable, onClear }: Choices): void {
     this.close();
     const menu = document.createElement('div');
     menu.className = 'debug-menu';
@@ -63,12 +65,17 @@ export class DebugMenu {
       addRow('Remove', [{ label: removable.label, onChoose: removable.onRemove }]);
     }
     for (const { title, options } of DEBUG_MENU) {
+      if (onlyCreatures && !options.some(({ type }) => 'creature' in type)) {
+        continue;
+      }
       addRow(
         title,
         options.map(({ label }) => ({ label, onChoose: () => onPlace(`${title}/${label}`) })),
       );
     }
-    addRow('Whole map', [{ label: 'remove everything', onChoose: onClear }]);
+    if (onClear) {
+      addRow('Whole map', [{ label: 'remove everything', onChoose: onClear }]);
+    }
     menu.addEventListener('contextmenu', (event) => event.preventDefault());
     document.body.append(menu);
     this.menu = menu;

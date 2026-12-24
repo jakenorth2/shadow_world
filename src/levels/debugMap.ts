@@ -1,3 +1,4 @@
+import { CREATURE_DEPTH, findCreature, type CreatureName, type CreaturePlacement } from './creatures';
 import {
   GROUND_ROW,
   LEVEL_WIDTH,
@@ -32,7 +33,8 @@ type ItemType =
   | { pit: number; isEmpty?: boolean }
   | { mound: { width: number; rows: number } }
   | { platform: PlatformType; rows: number }
-  | { scenery: SceneryName };
+  | { scenery: SceneryName }
+  | { creature: CreatureName };
 
 /** Heights of the floating platforms in tiles. On the other maps, the low ones only float in pits. */
 const PLATFORM_ROWS = { low: 1, mid: 3, high: 5 };
@@ -40,6 +42,11 @@ const platformOptions = (platform: PlatformType) =>
   Object.entries(PLATFORM_ROWS).map(([label, rows]) => ({ label, type: { platform, rows } }));
 const sceneryOptions = (names: Partial<Record<SceneryName, string>>) =>
   Object.entries(names).map(([name, label]) => ({ label, type: { scenery: name as SceneryName } }));
+const creatureOptions = (names: Partial<Record<CreatureName, string>>) =>
+  Object.entries(names).map(([name, label]) => ({
+    label,
+    type: { creature: name as CreatureName },
+  }));
 
 /** Everything that can be placed on a debug map, in the order of the menu. */
 export const DEBUG_MENU: { title: string; options: { label: string; type: ItemType }[] }[] = [
@@ -86,6 +93,46 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       bonfire: 'bonfire',
     }),
   },
+  {
+    title: 'Flying creatures',
+    options: creatureOptions({
+      bat: 'bat',
+      giantBat: 'giant bat',
+      spikeBat: 'spike ball bat',
+      mosquito: 'mosquito',
+      crow: 'crow',
+    }),
+  },
+  {
+    title: 'Beasts',
+    options: creatureOptions({
+      slime: 'slime',
+      skullSlime: 'skull slime',
+      lizard: 'spiny lizard',
+      skullSpider: 'skull spider',
+    }),
+  },
+  {
+    title: 'Monsters',
+    options: creatureOptions({
+      goblin: 'goblin',
+      ogre: 'ogre',
+      minotaur: 'minotaur',
+      ghoul: 'ghoul',
+    }),
+  },
+  {
+    title: 'Skeletons',
+    options: creatureOptions({
+      skeletonSwordsman: 'swordsman',
+      skeletonSpearman: 'spearman',
+      skeletonGiant: 'giant',
+    }),
+  },
+  {
+    title: 'Bandits',
+    options: creatureOptions({ banditArcher: 'archer', banditSpearman: 'spearman' }),
+  },
 ];
 /** The kind of an item is the title and the label from the menu. */
 const ITEM_TYPES = new Map<string, ItemType>(
@@ -97,9 +144,12 @@ const ITEM_TYPES = new Map<string, ItemType>(
 /** One choice from the menu, at a place on the map. */
 export interface DebugItem {
   kind: string;
-  /** Left edge: in tiles for everything that belongs to the ground, and in pixels for scenery. */
+  /**
+   * Left edge: in tiles for everything that belongs to the ground, and in pixels for scenery. For a
+   * creature, the middle in pixels.
+   */
   x: number;
-  /** Middle of the oval, or where the scenery stands, in pixels. */
+  /** Middle of the oval, or where the scenery or the creature stands, in pixels. */
   y: number;
 }
 
@@ -125,11 +175,15 @@ export function expandDebugItem({ kind, x, y }: DebugItem): {
   mounds: TerrainPlacement[];
   platforms: PlatformPlacement[];
   scenery: SceneryPlacement[];
+  creatures: CreaturePlacement[];
 } {
-  const parts = { pits: [], mounds: [], platforms: [], scenery: [] };
+  const parts = { pits: [], mounds: [], platforms: [], scenery: [], creatures: [] };
   const type = ITEM_TYPES.get(kind)!;
   if ('scenery' in type) {
     return { ...parts, scenery: [{ frame: type.scenery, x, floorY: y }] };
+  }
+  if ('creature' in type) {
+    return { ...parts, creatures: [{ creature: type.creature, x, floorY: y }] };
   }
   const createPlatform = (platform: PlatformType, left: number, rows: number) => ({
     type: platform,
@@ -162,7 +216,16 @@ export function createDebugItem(
 ): DebugItem {
   const clamp = (value: number, min: number, max: number) =>
     Math.min(Math.max(Math.round(value), min), max);
-  const { pits, mounds, platforms, scenery } = expandDebugItem({ kind, x: 0, y: 0 });
+  const { pits, mounds, platforms, scenery, creatures } = expandDebugItem({ kind, x: 0, y: 0 });
+  if (creatures.length > 0) {
+    const { width, height, hover = 0 } = findCreature(creatures[0].creature);
+    const halfWidth = Math.ceil(width / 2);
+    return {
+      kind,
+      x: clamp(pointX, halfWidth, mapSize - halfWidth),
+      y: clamp(pointY, height + hover + GAP, mapSize - GAP),
+    };
+  }
   if (scenery.length > 0) {
     const { width, height } = SCENERY_FRAMES[scenery[0].frame];
     return {
@@ -208,11 +271,42 @@ export function hasRoomFor(item: DebugItem, others: DebugItem[], sizes: MapSizes
       top: floorY - base.depth,
       bottom: floorY,
     }));
+  const coverCreature = ({ creature, x, floorY }: CreaturePlacement): Area => {
+    const { width } = findCreature(creature);
+    return {
+      left: x - width / 2,
+      right: x + width / 2,
+      top: floorY - CREATURE_DEPTH,
+      bottom: floorY,
+    };
+  };
   const overlap = (a: Area, b: Area) =>
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const collide = (a: TerrainPlacement, b: TerrainPlacement, gap: number) =>
     overlap(coverGround(a), coverGround(b)) ||
     (laneOf(a.mapY) === laneOf(b.mapY) && a.x < b.x + b.width + gap && b.x < a.x + a.width + gap);
+  /** In the side view, a creature without wings would stand on air above any pit in the same lane. */
+  const isOverPit = ({ creature, x, floorY }: CreaturePlacement, pit: TerrainPlacement) => {
+    const { width, hover } = findCreature(creature);
+    return (
+      hover === undefined &&
+      laneOf(floorY) === laneOf(pit.mapY) &&
+      x - width / 2 < (pit.x + pit.width) * tileSize &&
+      x + width / 2 > pit.x * tileSize
+    );
+  };
+  type Parts = ReturnType<typeof expandDebugItem>;
+  /** Whether a creature of one item is in the way of the other item. Creatures can fly over pits. */
+  const blocks = ({ creatures }: Parts, { pits, mounds, scenery, creatures: others }: Parts) =>
+    creatures.some(
+      (creature) =>
+        pits.some((pit) => isOverPit(creature, pit)) ||
+        [
+          ...mounds.map(coverGround),
+          ...scenery.flatMap(coverBases),
+          ...others.map(coverCreature),
+        ].some((area) => overlap(coverCreature(creature), area)),
+    );
 
   const own = expandDebugItem(item);
   return others.map(expandDebugItem).every((other) => {
@@ -221,6 +315,8 @@ export function hasRoomFor(item: DebugItem, others: DebugItem[], sizes: MapSizes
     const ownBases = own.scenery.flatMap(coverBases);
     const otherBases = other.scenery.flatMap(coverBases);
     return !(
+      blocks(own, other) ||
+      blocks(other, own) ||
       ownTerrain.some((a) => otherTerrain.some((b) => collide(a, b, TERRAIN_GAP))) ||
       // A platform can float over a pit, but not over raised ground or another platform.
       own.platforms.some((a) =>
@@ -260,11 +356,14 @@ export function parseDebugMap(data: unknown, sizes: MapSizes): DebugMap | undefi
       continue;
     }
     // Go through the middle of the item, so that the item gets the same limits as a new one.
-    const { scenery, pits, mounds, platforms } = expandDebugItem({ kind, x: x as number, y: 0 });
-    const middle =
-      scenery.length > 0
-        ? (x as number) + SCENERY_FRAMES[scenery[0].frame].width / 2
-        : ((x as number) + [...pits, ...mounds, ...platforms][0].width / 2) * sizes.tileSize;
+    const { scenery, creatures, ...ground } = expandDebugItem({ kind, x: x as number, y: 0 });
+    let middle = x as number;
+    if (scenery.length > 0) {
+      middle += SCENERY_FRAMES[scenery[0].frame].width / 2;
+    } else if (creatures.length === 0) {
+      const { width } = [...ground.pits, ...ground.mounds, ...ground.platforms][0];
+      middle = (middle + width / 2) * sizes.tileSize;
+    }
     const item = createDebugItem(kind, middle, y as number, sizes);
     checked = addDebugItem(checked, item, sizes) ?? checked;
   }
