@@ -1,5 +1,7 @@
 interface Creature {
-  /** Picture with all frames next to each other, in `assets/Enemies/`. */
+  /** Folder with the pictures in `assets/`, if it is not `Enemies`. */
+  folder?: string;
+  /** Picture with all frames next to each other. */
   file: string;
   frameWidth: number;
   frameHeight: number;
@@ -18,7 +20,7 @@ interface Creature {
   walk?: { file: string; frameRate: number; frameWidth?: number; middle?: number };
 }
 
-/** The living things from the artwork, all looking to the left. */
+/** The living things, all looking to the left. */
 export const CREATURES = {
   bat: {
     file: 'Enemy 1/enemy_1', frameWidth: 32, frameHeight: 32, frameRate: 9,
@@ -121,6 +123,12 @@ export const CREATURES = {
     middle: 32, width: 8, height: 16,
     speed: 24,
     walk: { file: 'Enemy 8/2_enemy_8_walk', frameRate: 8 },
+  },
+  girl: {
+    folder: 'Girl', file: 'girl_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
+    middle: 32, width: 8, height: 20,
+    speed: 28,
+    walk: { file: 'girl_walk', frameRate: 8 },
   },
 } satisfies Record<string, Creature>;
 

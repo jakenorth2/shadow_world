@@ -579,9 +579,9 @@ export class MainScene extends Phaser.Scene {
     // So far, creatures only live on the debug maps.
     if (isDebugMap(readMapSeed())) {
       for (const name of Object.keys(CREATURES) as CreatureName[]) {
-        const { file, frameWidth, frameHeight, walk } = findCreature(name);
+        const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
         const load = (key: string, path: string, width: number) =>
-          this.load.spritesheet(key, `assets/Enemies/${path}.png`, { frameWidth: width, frameHeight });
+          this.load.spritesheet(key, `assets/${folder}/${path}.png`, { frameWidth: width, frameHeight });
         load(`creature-${name}`, file, frameWidth);
         if (walk) {
           load(`creature-${name}-walk`, walk.file, walk.frameWidth ?? frameWidth);
