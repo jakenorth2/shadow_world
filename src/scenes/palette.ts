@@ -1,35 +1,35 @@
 import { WORLD } from '../levels/worlds';
 
 /**
- * Colors of the top-down view, for the country and for the mountains. The ground is dark brown there, and everything else is one step
- * brighter than in the side view. The steps follow the browns in the artwork.
+ * Colors of the top-down view, for the country, the mountains and the swamp. The ground is dark there, and
+ * everything else is one step brighter than in the side view.
  */
 export type Color = readonly [number, number, number];
 
 /** Chooses the color for the world of this map. */
-const pick = <T>(country: T, mountain: T): T => (WORLD.name === 'mountain' ? mountain : country);
+const pick = <T>(country: T, mountain: T, swamp: T): T => ({ country, mountain, swamp })[WORLD.name];
 
-export const GROUND_COLOR: Color = pick<Color>([0x3a, 0x1e, 0x14], [0x18, 0x26, 0x40]);
+export const GROUND_COLOR: Color = pick<Color>([0x3a, 0x1e, 0x14], [0x18, 0x26, 0x40], [0x14, 0x26, 0x16]);
 /** Most of the grass, and the sides of the mounds. */
-export const DIRT_COLOR: Color = pick<Color>([0x4e, 0x25, 0x19], [0x26, 0x3c, 0x62]);
+export const DIRT_COLOR: Color = pick<Color>([0x4e, 0x25, 0x19], [0x26, 0x3c, 0x62], [0x24, 0x42, 0x1e]);
 /** The bottom of the pits, which is darker than the ground. */
-export const PIT_COLOR: Color = pick<Color>([0x18, 0x0b, 0x07], [0x06, 0x0a, 0x16]);
+export const PIT_COLOR: Color = pick<Color>([0x18, 0x0b, 0x07], [0x06, 0x0a, 0x16], [0x05, 0x0e, 0x08]);
 /** Outlines and the rim of the pits: the orange or the light blue of the side view's sky. */
-export const BRIGHT_COLOR: Color = pick<Color>([0xda, 0x8b, 0x3d], [0x7e, 0xc8, 0xec]);
+export const BRIGHT_COLOR: Color = pick<Color>([0xda, 0x8b, 0x3d], [0x7e, 0xc8, 0xec], [0xa6, 0xcc, 0x34]);
 /** The fringe of grass around the top of the raised ground: the next darker color of that sky. */
-export const FRINGE_COLOR: Color = pick<Color>([0xb8, 0x5f, 0x30], [0x4c, 0x88, 0xc0]);
+export const FRINGE_COLOR: Color = pick<Color>([0xb8, 0x5f, 0x30], [0x4c, 0x88, 0xc0], [0x6c, 0x94, 0x2a]);
 
 /** The rare bright grass, and the bright specks on the trees and the raised ground from above. */
-export const BRIGHT_GRASS_COLOR: Color = pick<Color>([0x8e, 0x4c, 0x35], [0x48, 0x72, 0xa6]);
+export const BRIGHT_GRASS_COLOR: Color = pick<Color>([0x8e, 0x4c, 0x35], [0x48, 0x72, 0xa6], [0x52, 0x7e, 0x2c]);
 
 /** The specks on the trees, in the colors of the side view. */
 export const SPECK_COLORS: { bright: Color; dark: Color } = {
-  bright: pick<Color>([0x69, 0x38, 0x27], [0x2c, 0x46, 0x6e]),
-  dark: pick<Color>([0x36, 0x19, 0x11], [0x0c, 0x12, 0x2c]),
+  bright: pick<Color>([0x69, 0x38, 0x27], [0x2c, 0x46, 0x6e], [0x33, 0x50, 0x2e]),
+  dark: pick<Color>([0x36, 0x19, 0x11], [0x0c, 0x12, 0x2c], [0x0d, 0x20, 0x08]),
 };
 
 /** The color of the nearest background layer, which goes on below the layer while the view changes. */
-export const BACKDROP_COLOR: Color = pick<Color>([0x82, 0x44, 0x2b], [0x26, 0x46, 0x7a]);
+export const BACKDROP_COLOR: Color = pick<Color>([0x82, 0x44, 0x2b], [0x26, 0x46, 0x7a], [0x22, 0x59, 0x18]);
 
 /** The stones and the masonry in the ground of the side view. */
 export const GROUND_PATTERN_COLOR: Color = SPECK_COLORS.bright;
@@ -42,7 +42,8 @@ export const BLUE_CAPE_COLOR: Color = [0x2f, 0x86, 0xe0];
 
 /**
  * Every color of the scenery: in the artwork, in the side view, and the brighter color for the
- * top-down view. The mountains turn the burgundy of the artwork into blue.
+ * top-down view. The mountains turn the burgundy of the artwork into blue, and the swamp gets more
+ * contrast, because the background is just as green.
  */
 export const SCENERY_COLORS: readonly { art: Color; side: Color; topDown: Color }[] = pick<
   readonly { art: Color; side: Color; topDown: Color }[]
@@ -57,6 +58,12 @@ export const SCENERY_COLORS: readonly { art: Color; side: Color; topDown: Color 
     { art: [0x4a, 0x04, 0x20], side: [0x12, 0x1d, 0x40], topDown: [0x30, 0x4d, 0x78] },
     { art: [0x5f, 0x2d, 0x2f], side: [0x5a, 0x70, 0x90], topDown: [0x6e, 0x8e, 0xb4] },
     { art: [0x7d, 0x47, 0x46], side: [0x80, 0x98, 0xb4], topDown: [0x9e, 0xbc, 0xd6] },
+  ],
+  [
+    { art: [0x17, 0x37, 0x0d], side: [0x0c, 0x22, 0x14], topDown: [0x2e, 0x58, 0x24] },
+    { art: [0x33, 0x50, 0x2e], side: [0x4c, 0x6e, 0x50], topDown: [0x52, 0x7c, 0x44] },
+    { art: [0x5a, 0x6c, 0x42], side: [0x7c, 0x96, 0x66], topDown: [0x84, 0x9c, 0x5c] },
+    { art: SPECK_COLORS.dark, side: SPECK_COLORS.dark, topDown: [0x1c, 0x3c, 0x16] },
   ],
 );
 
@@ -75,13 +82,17 @@ export const BACKGROUND_COLORS: readonly { art: Color; color: Color }[] = pick<
     { art: [0xa7, 0x60, 0x57], color: [0x34, 0x60, 0x9c] },
     { art: [0x90, 0x46, 0x47], color: BACKDROP_COLOR },
   ],
+  [],
 );
 
 /** The snowflakes in the mountains. */
 export const SNOW_COLOR: Color = [0xf2, 0xfa, 0xff];
 
+/** The fireflies in the swamp. */
+export const FIREFLY_COLOR: Color = [0xf4, 0xff, 0x9a];
+
 /** The explanation of the controls, in front of the sky. */
-export const HINT_COLOR: Color = pick<Color>([0x3b, 0x1c, 0x12], [0x0e, 0x1a, 0x3a]);
+export const HINT_COLOR: Color = pick<Color>([0x3b, 0x1c, 0x12], [0x0e, 0x1a, 0x3a], [0xd6, 0xe8, 0x5b]);
 
 /** The color between two colors, for a share from 0 to 1. */
 export function mixColors(from: Color, to: Color, share: number): Color {

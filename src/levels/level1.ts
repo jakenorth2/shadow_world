@@ -45,6 +45,9 @@ export const PLATFORM_TILES = {
   ],
   skulls: [[523, 524]],
   spine: [[256, 257, 258, 259, 260, 261, 262]],
+  // From here on: dead wood for the swamp.
+  log: [[310, 311, 312]],
+  walkway: [[406, 407, 407, 408]],
 };
 
 export type PlatformType = keyof typeof PLATFORM_TILES;
@@ -59,6 +62,8 @@ export const PLATFORM_TOPS: Partial<Record<PlatformType, 'stone' | 'boards'>> = 
   trestle: 'boards',
   skulls: 'stone',
   spine: 'stone',
+  log: 'boards',
+  walkway: 'boards',
 };
 
 /**
@@ -99,6 +104,15 @@ export const SCENERY_FRAMES = {
   smallRock: { x: 241, y: 437, width: 14, height: 11 },
   rock: { x: 257, y: 432, width: 30, height: 16 },
   rocks: { x: 289, y: 424, width: 46, height: 24 },
+  // From here on: dead wood, mushrooms and traces of people for the swamp.
+  hollowStump: { x: 69, y: 90, width: 38, height: 38 },
+  fallenBranch: { x: 122, y: 109, width: 48, height: 19 },
+  mushrooms: { x: 240, y: 390, width: 31, height: 26 },
+  waterWheel: { x: 0, y: 377, width: 64, height: 39 },
+  brokenFence: { x: 114, y: 27, width: 61, height: 21 },
+  spikes: { x: 226, y: 19, width: 93, height: 29 },
+  thorns: { x: 33, y: 449, width: 38, height: 15 },
+  clawBones: { x: 110, y: 489, width: 44, height: 23 },
 };
 
 export type SceneryName = keyof typeof SCENERY_FRAMES;
@@ -171,6 +185,15 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   smallRock: [{ x: 0, width: 14, depth: 6 }],
   rock: [{ x: 0, width: 30, depth: 8 }],
   rocks: [{ x: 0, width: 46, depth: 10 }],
+  // Dead wood, mushrooms and traces of people.
+  hollowStump: [{ x: 5, width: 28, depth: 8 }],
+  fallenBranch: [{ x: 2, width: 44, depth: 6 }],
+  mushrooms: [{ x: 2, width: 25, depth: 5 }],
+  waterWheel: [{ x: 4, width: 56, depth: 8 }],
+  brokenFence: [{ x: 0, width: 61, depth: 4 }],
+  spikes: [{ x: 1, width: 91, depth: 5 }],
+  thorns: [{ x: 3, width: 34, depth: 6 }],
+  clawBones: [{ x: 1, width: 42, depth: 6 }],
 };
 
 /**

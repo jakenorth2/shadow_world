@@ -86,7 +86,8 @@ import { Friend, createBlueTexture, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
-import { Snow } from './snow';
+import { Fireflies } from './fireflies';
+import { Snow, type SnowView } from './snow';
 import { SHADOW_ALPHA, SHADOW_MARGIN, crumble, drawShadow, type ShadowOval } from './shadows';
 
 const TILE = 16;
@@ -316,6 +317,7 @@ const DEPTH = {
   landedSnow: 2.9,
   // The pits cover the shadows, because there is no ground for a shadow to fall on.
   pits: 3,
+  behindScenery: 9,
   standing: 10,
   tiles: 20,
   nearScenery: 25,
@@ -481,6 +483,7 @@ export class MainScene extends Phaser.Scene {
   private hint!: Phaser.GameObjects.Text;
   private phoneZoom!: PhoneZoom;
   private snow?: Snow;
+  private fireflies?: Fireflies;
   private floor!: Phaser.GameObjects.Graphics;
   /** Shows through the holes of the patterns in the ground of the side view. */
   private groundPattern?: Phaser.GameObjects.Rectangle;
@@ -539,6 +542,7 @@ export class MainScene extends Phaser.Scene {
     this.debugMap = isDebugMap(seed) ? loadDebugMap(seed, MAP_SIZES) : undefined;
     this.createBackgrounds();
     this.createSnow();
+    this.createFireflies();
     // The floor stays with the screen vertically, so it fills the window anywhere on the map.
     this.floor = this.add.graphics().setDepth(DEPTH.floor).setScrollFactor(1, 0);
     // Each part has its own random numbers, so that a change to one part does not move the others.
@@ -592,13 +596,15 @@ export class MainScene extends Phaser.Scene {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
     }
     this.updatePhoneZoom(delta / 1000);
-    this.snow?.update(delta / 1000, {
+    const view: SnowView = {
       tilt: this.tilt,
       scrollX: this.cameras.main.scrollX,
       floorTop: this.view === 'changing' ? this.topDownScroll : this.cameras.main.scrollY,
       groundY: this.bandTop + GROUND_ROW * TILE,
       isOverPit: (x, floorY) => this.isOverPit(x, floorY),
-    });
+    };
+    this.snow?.update(delta / 1000, view);
+    this.fireflies?.update(delta / 1000, view);
   }
 
   /** Whether there is a pit instead of ground at a place in the current view. */
@@ -1817,6 +1823,18 @@ export class MainScene extends Phaser.Scene {
         WORLD.snow,
         { width, height, ground: GROUND_ROW * TILE },
         { far: DEPTH.farSnow, near: DEPTH.snow, landed: DEPTH.landedSnow },
+      );
+  }
+
+  private createFireflies(): void {
+    const { width, height } = this.scale;
+    this.fireflies =
+      WORLD.fireflies &&
+      new Fireflies(
+        this,
+        WORLD.fireflies,
+        { width, height },
+        { behind: DEPTH.behindScenery, near: DEPTH.snow },
       );
   }
 

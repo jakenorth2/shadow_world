@@ -29,9 +29,14 @@ export interface SnowSettings {
   clearTime: number;
 }
 
+export interface FireflySettings {
+  /** Number of fireflies in and around the window. A little more than half of them glow at a time. */
+  count: number;
+}
+
 /** Everything that is different from one world to the next. The colors are in `palette.ts`. */
 export interface World {
-  name: 'country' | 'mountain';
+  name: 'country' | 'mountain' | 'swamp';
   /** Folder with the four layers of the background. */
   backgroundFolder: string;
   /**
@@ -47,6 +52,8 @@ export interface World {
   groundPatterns?: GroundPattern[];
   /** Falling snow, if any. */
   snow?: SnowSettings;
+  /** Glowing fireflies, if any. */
+  fireflies?: FireflySettings;
   /** How many raised areas of each width and height (in tiles) to scatter over the map. */
   moundCounts: { width: number; rows: number; count: number }[];
   /** How many pits of each width (in tiles) to scatter over the top-down map. */
@@ -225,8 +232,91 @@ const MOUNTAIN: World = {
   },
 };
 
+/** Mossy trees, rotten wood and bones in a dark green swamp. */
+const SWAMP: World = {
+  name: 'swamp',
+  backgroundFolder: 'Swamp',
+  sceneryLeft: 432,
+  // Tall grass, and more mushrooms than in the other worlds.
+  grassTiles: [29, 31, 30, 32, 28, 30, 31, 29],
+  groundPatterns: [{ middle: 118, left: 119, right: 117, top: 145 }],
+  fireflies: { count: 38 },
+  // Flat and wet: many pits, and only a little raised ground.
+  moundCounts: [
+    { width: 4, rows: 3, count: 2 },
+    { width: 6, rows: 2, count: 3 },
+    { width: 10, rows: 1, count: 4 },
+  ],
+  pitCounts: [
+    { width: 3, count: 6 },
+    { width: 4, count: 6 },
+    { width: 6, count: 7 },
+    { width: 8, count: 6 },
+  ],
+  pitPlatforms: {
+    6: { type: 'log', offset: 2 },
+    8: { type: 'walkway', offset: 2 },
+  },
+  platformGroups: [
+    {
+      count: 5,
+      platforms: [
+        { type: 'log', offset: 0, top: 8 },
+        { type: 'deep', offset: 5, top: 6 },
+      ],
+    },
+    {
+      count: 4,
+      platforms: [
+        { type: 'walkway', offset: 0, top: 8 },
+        { type: 'small', offset: 6, top: 6 },
+      ],
+    },
+    {
+      count: 3,
+      platforms: [
+        { type: 'wide', offset: 0, top: 8 },
+        { type: 'log', offset: 6, top: 6 },
+      ],
+    },
+    { count: 4, platforms: [{ type: 'wide', offset: 0, top: 8 }] },
+    { count: 3, platforms: [{ type: 'walkway', offset: 0, top: 8 }] },
+  ],
+  sceneryCounts: {
+    mushrooms: 20,
+    hangingTree: 17,
+    crookedTree: 13,
+    bigTree: 11,
+    hollowStump: 11,
+    stump: 10,
+    fallenBranch: 10,
+    thorns: 10,
+    tree: 8,
+    graves: 7,
+    signpost: 6,
+    brokenFence: 6,
+    skeleton: 5,
+    clawBones: 5,
+    ribs: 4,
+    spikes: 4,
+    waterWheel: 4,
+    beastSkull: 3,
+    house: 3,
+  },
+};
+
 /** The mountain maps are at `?map=mountain`, and at every name that starts with `mountain-`. */
 const MOUNTAIN_MAP = /^mountain(-|$)/;
 
+/** The swamp maps are at `?map=swamp`, and at every name that starts with `swamp-`. */
+const SWAMP_MAP = /^swamp(-|$)/;
+
+function findWorld(seed: string): World {
+  if (MOUNTAIN_MAP.test(seed)) {
+    return MOUNTAIN;
+  }
+  return SWAMP_MAP.test(seed) ? SWAMP : COUNTRY;
+}
+
 /** The world of the map in the address. Every other name belongs to the country. */
-export const WORLD: World = MOUNTAIN_MAP.test(readMapSeed()) ? MOUNTAIN : COUNTRY;
+export const WORLD: World = findWorld(readMapSeed());

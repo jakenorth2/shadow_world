@@ -27,6 +27,7 @@ The name after `?map=` in the address chooses the map. The same name always give
 saves a map.
 
 - `?map=mountain`, or any name that starts with `mountain-`: castle ruins, rocks and dragon bones in the mountains
+- `?map=swamp`, or any name that starts with `swamp-`: mossy trees, rotten wood, bones and fireflies in a swamp
 - `?map=debug`, or any name that starts with `debug-`: an empty map, see below
 - any other name, such as `?map=k3x9qa`: fields, farms and dead trees in the country
 - no name: a new map in the country, with a random name
