@@ -28,7 +28,7 @@ import {
   type DebugItem,
   type DebugMap,
 } from '../levels/debugMap';
-import { readMapSeed } from '../levels/mapSeed';
+import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { GamepadKeys } from '../input/gamepadKeys';
 import {
@@ -2303,7 +2303,7 @@ export class MainScene extends Phaser.Scene {
       .setDepth(ledge ? player.depth - 0.0002 : DEPTH.shadows);
   }
 
-  /** Looks for another player on the same map, and shows that player from then on. */
+  /** Looks for another player on the shared map, and shows that player from then on. */
   private connectFriend(): void {
     const shadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]);
     this.friend = new Friend(this, PLAYER_FRAME.frameHeight, shadow);
@@ -2315,6 +2315,11 @@ export class MainScene extends Phaser.Scene {
       .setDepth(DEPTH.notice)
       .setAlpha(0);
 
+    this.events.on('postupdate', this.updateFriend, this);
+    this.events.once('shutdown', () => this.events.off('postupdate', this.updateFriend, this));
+    if (!isSharedMap(this.seed)) {
+      return;
+    }
     const connection = new FriendConnection(this.seed, {
       onStatus: (status) => this.setConnectionStatus(status),
       onMessage: (message, isFromFirst) => {
@@ -2330,11 +2335,7 @@ export class MainScene extends Phaser.Scene {
       },
       getMessage: () => ({ ...this.describePlayer(), debugMap: this.debugMap }),
     });
-    this.events.on('postupdate', this.updateFriend, this);
-    this.events.once('shutdown', () => {
-      this.events.off('postupdate', this.updateFriend, this);
-      connection.close();
-    });
+    this.events.once('shutdown', () => connection.close());
   }
 
   private setConnectionStatus(status: ConnectionStatus): void {
@@ -2675,7 +2676,7 @@ export class MainScene extends Phaser.Scene {
     const ownY = this.view === 'side' ? this.mapFeetY : this.player.y + FEET_OFFSET;
     const ownLane = laneAt(this.view === 'side' ? this.laneTop : ownY) + 1;
     this.debugText.setText([
-      `map ${this.seed} | friend: ${this.connectionStatus}`,
+      `map ${this.seed} | ${isSharedMap(this.seed) ? `friend: ${this.connectionStatus}` : 'single player'}`,
       `you: lane ${ownLane}, y ${Math.round(ownY)}${this.behindScenery ? ', behind scenery' : ''}`,
       this.friendNote,
     ]);

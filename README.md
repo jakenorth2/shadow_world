@@ -23,16 +23,16 @@ Open the address that Vite prints.
 
 ## Playing together
 
-Two players who open the same address, including the `?map=...` part, are on the same map and see each
-other. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
+Two players who both open the address with `?map=friends` play together and see each other. Every other map
+is for one player. The two browsers connect directly with [PeerJS](https://peerjs.com/). The public PeerJS server only
 helps the browsers to find each other, so both computers need internet access.
 
 ## Debug map
 
 An address with `?map=debug`, or with any name that starts with `debug-`, opens an empty map. In the view
 from above, a right click opens a menu that places pits, raised ground, platforms and scenery, or removes
-them. Both players can change the map, and the browser remembers the map. The `B` key shows or hides the
-lanes and the facts about both players. The last fact says how visible the friend is in the side view.
+them. The browser remembers the map. The `B` key shows or hides the
+lanes and a few facts.
 
 ## Controls
 
