@@ -39,6 +39,7 @@ import {
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { placeCampTent } from '../levels/campTent';
 import { placeCemeteries } from '../levels/cemeteries';
+import { INHABITANTS, placeInhabitant } from '../levels/inhabitants';
 import { placeNeighborhoods } from '../levels/neighborhoods';
 import { placePathArches, placePathFences } from '../levels/pathScenery';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
@@ -436,6 +437,8 @@ interface CreaturePiece extends CreaturePlacement {
   band: Band;
   /** The place where the creature was put, and the way around there. */
   home: CreaturePlacement;
+  /** Decides about the way around, the same for all players. */
+  seed: string;
   route?: CreatureRoute;
 }
 
@@ -479,6 +482,8 @@ export class MainScene extends Phaser.Scene {
   private backgrounds: { image: Phaser.GameObjects.TileSprite; scroll: number }[] = [];
   private scenery: SceneryPiece[] = [];
   private creatures: CreaturePiece[] = [];
+  /** The neighborhoods and the cemeteries. */
+  private sceneryGroups: SceneryPlacement[][] = [];
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
@@ -591,22 +596,24 @@ export class MainScene extends Phaser.Scene {
       const path = `assets/Girl/girl_${key}.png`;
       this.load.spritesheet(playerTextureKey('girl', key, false), path, PLAYER_FRAME);
     }
-    // So far, creatures only live on the debug maps.
-    if (isDebugMap(readMapSeed())) {
-      for (const name of Object.keys(CREATURES) as CreatureName[]) {
-        const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
-        const load = (key: string, path: string, width: number) =>
-          this.load.spritesheet(key, `assets/${folder}/${path}.png`, { frameWidth: width, frameHeight });
-        load(`creature-${name}`, file, frameWidth);
-        if (walk) {
-          load(`creature-${name}-walk`, walk.file, walk.frameWidth ?? frameWidth);
-        }
+    // The debug maps can have every creature. The other maps only have the ones of the groups.
+    const creatures = isDebugMap(readMapSeed())
+      ? (Object.keys(CREATURES) as CreatureName[])
+      : Object.values(INHABITANTS);
+    for (const name of creatures) {
+      const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
+      const load = (key: string, path: string, width: number) =>
+        this.load.spritesheet(key, `assets/${folder}/${path}.png`, { frameWidth: width, frameHeight });
+      load(`creature-${name}`, file, frameWidth);
+      if (walk) {
+        load(`creature-${name}-walk`, walk.file, walk.frameWidth ?? frameWidth);
       }
     }
   }
 
   create(): void {
     this.creatures = [];
+    this.sceneryGroups = [];
     this.behindScenery = false;
     this.stillTime = 0;
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
@@ -627,6 +634,8 @@ export class MainScene extends Phaser.Scene {
     this.createScenery();
     seedRandom(`${seed}/dirt`);
     this.createGroundDirt();
+    seedRandom(`${seed}/creatures`);
+    this.createInhabitants();
     this.createDebugLayer();
     this.createTiles();
     this.selectLane(laneAt(this.mapFeetY));
@@ -2474,15 +2483,16 @@ export class MainScene extends Phaser.Scene {
         terrain,
         camp,
         `${this.seed}/neighborhoods`,
-      ).flat();
+      );
       const cemeteries = placeCemeteries(
         MAP_SIZE,
         TILE,
         terrain,
-        [...camp, ...neighborhoods],
+        [...camp, ...neighborhoods.flat()],
         `${this.seed}/cemeteries`,
-      ).flat();
-      const groups = [...camp, ...neighborhoods, ...cemeteries];
+      );
+      this.sceneryGroups = [...neighborhoods, ...cemeteries];
+      const groups = [...camp, ...this.sceneryGroups.flat()];
       const placements = flipScenery(
         scatterScenery(MAP_SIZE, TILE, terrain, groups),
         `${this.seed}/flips`,
@@ -2540,7 +2550,7 @@ export class MainScene extends Phaser.Scene {
     return piece;
   }
 
-  private createCreature(placement: CreaturePlacement): CreaturePiece {
+  private createCreature(placement: CreaturePlacement, seed: string): CreaturePiece {
     const { creature, x, floorY } = placement;
     const { frameWidth, frameRate, middle, width, walk } = findCreature(creature);
     const key = `creature-${creature}`;
@@ -2562,12 +2572,38 @@ export class MainScene extends Phaser.Scene {
     const shadow = this.createShadow(`shadow-${key}`, [
       { x: 1, y: 0, width: width + 8, height: CREATURE_DEPTH + 3 },
     ]);
-    return { ...placement, image, shadow, band: 'inside', home: placement };
+    return { ...placement, image, shadow, band: 'inside', home: placement, seed };
+  }
+
+  /** Places a creature in every neighborhood. */
+  private createInhabitants(): void {
+    const obstacles = this.findCreatureObstacles();
+    this.sceneryGroups.forEach((group, index) => {
+      const seed = `${this.seed}/inhabitant-${index}`;
+      const inhabitant = placeInhabitant(
+        group,
+        LANE_HEIGHT,
+        (placement) => this.planRoute(placement, seed, obstacles).reach,
+        seed,
+      );
+      if (inhabitant) {
+        this.creatures.push(this.createCreature(inhabitant, seed));
+      }
+    });
+    this.planCreatureRoutes();
   }
 
   /** Finds the ways around for all creatures, past everything that is on the map now. */
   private planCreatureRoutes(): void {
-    const obstacles: Obstacle[] = [
+    const obstacles = this.findCreatureObstacles();
+    for (const piece of this.creatures) {
+      piece.route = this.planRoute(piece.home, piece.seed, obstacles);
+    }
+  }
+
+  /** The raised ground and the scenery that creatures walk around. */
+  private findCreatureObstacles(): Obstacle[] {
+    return [
       ...this.mounds.map(({ image, mapY, shape }) => ({
         left: image.x - shape.width / 2,
         right: image.x + shape.width / 2,
@@ -2583,26 +2619,25 @@ export class MainScene extends Phaser.Scene {
         })),
       ),
     ];
-    for (const { item, creatures } of this.debugPieces.values()) {
-      for (const piece of creatures) {
-        const { width, height, hover = 0 } = findCreature(piece.creature);
-        // A creature never leaves the lane, so that the creature stays in the side view.
-        const lane = laneAt(piece.home.floorY);
-        const top = lane * LANE_HEIGHT;
-        piece.route = new CreatureRoute(piece.home, debugItemKey(item), {
-          obstacles,
-          pits: this.pits
-            .filter(({ mapY }) => laneAt(mapY) === lane)
-            .map((pit) => ({ left: pit.x * TILE, right: (pit.x + pit.width) * TILE })),
-          area: {
-            left: width / 2,
-            right: MAP_SIZE - width / 2,
-            top: Math.max(top + CREATURE_DEPTH, height + hover),
-            bottom: top + LANE_HEIGHT - CREATURE_DEPTH,
-          },
-        });
-      }
-    }
+  }
+
+  private planRoute(home: CreaturePlacement, seed: string, obstacles: Obstacle[]): CreatureRoute {
+    const { width, height, hover = 0 } = findCreature(home.creature);
+    // A creature never leaves the lane, so that the creature stays in the side view.
+    const lane = laneAt(home.floorY);
+    const top = lane * LANE_HEIGHT;
+    return new CreatureRoute(home, seed, {
+      obstacles,
+      pits: this.pits
+        .filter(({ mapY }) => laneAt(mapY) === lane)
+        .map((pit) => ({ left: pit.x * TILE, right: (pit.x + pit.width) * TILE })),
+      area: {
+        left: width / 2,
+        right: MAP_SIZE - width / 2,
+        top: Math.max(top + CREATURE_DEPTH, height + hover),
+        bottom: top + LANE_HEIGHT - CREATURE_DEPTH,
+      },
+    });
   }
 
   /** Lets the creatures walk around. */
@@ -3105,7 +3140,7 @@ export class MainScene extends Phaser.Scene {
           this.createFloater(placement, `debug-${key}`, random() < 0.5),
         ),
         scenery: scenery.map((placement) => this.createSceneryPiece(placement)),
-        creatures: creatures.map((placement) => this.createCreature(placement)),
+        creatures: creatures.map((placement) => this.createCreature(placement, key)),
       });
     }
 

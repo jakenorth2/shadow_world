@@ -55,6 +55,11 @@ above the pointer. The girl is under "People". The creatures walk around near th
 scenery, and do not hurt the player. The browser remembers the
 map. The `B` key shows or hides the lanes and a few facts.
 
+## Creatures
+
+On the other maps, an archer walks around in every neighborhood of the country. The archer
+does not hurt the player.
+
 ## Controls
 
 | Action | Keyboard | Phone or tablet | Controller, such as the Backbone |

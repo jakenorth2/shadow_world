@@ -91,6 +91,13 @@ export class CreatureRoute {
     this.delay = random() * this.cycle;
   }
 
+  /** How far the route leads away from home, in pixels. It is 0 if there is no room at home. */
+  get reach(): number {
+    return this.isFree(this.home, this.home)
+      ? Math.max(...this.legs.map((leg) => distance(leg, this.home)))
+      : 0;
+  }
+
   /** Where a creature at a point goes next. The time is in seconds, the same for all players. */
   step(from: Point, time: number, seconds: number): Point {
     const { speed } = findCreature(this.placement.creature);
