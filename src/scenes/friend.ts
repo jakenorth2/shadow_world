@@ -1,6 +1,6 @@
-import type * as Phaser from 'phaser';
+import * as Phaser from 'phaser';
 import type { Character, PlayerState } from '../multiplayer/playerState';
-import { BLUE_CAPE_COLOR, type Color } from './palette';
+import { BLUE_CAPE_COLOR, DASH_COLOR, type Color } from './palette';
 
 /** The red of the cape in the artwork. */
 export const CAPE_COLOR: Color = [229, 28, 35];
@@ -42,6 +42,16 @@ export function createBlueTexture(
   texture.refresh();
 }
 
+/** Creates a flat copy of a player in one color, which covers the player after a dash. */
+export function createDashCover(scene: Phaser.Scene): Phaser.GameObjects.Image {
+  return scene.add
+    .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
+    .setOrigin(0.5, 1)
+    .setTint(Phaser.Display.Color.GetColor(...DASH_COLOR))
+    .setTintMode(Phaser.TintModes.FILL)
+    .setVisible(false);
+}
+
 interface FriendPlace {
   x: number;
   /** Where the feet are on the screen side of the world, with the height. */
@@ -51,6 +61,8 @@ interface FriendPlace {
   depth: number;
   outlineAlpha: number;
   isBlue: boolean;
+  /** How much of the time until the next dash is left, from 1 to 0. */
+  dashWait: number;
 }
 
 /** The pictures of the other player: the character, the outline and the shadow. */
@@ -58,6 +70,7 @@ export class Friend {
   readonly shadow: Phaser.GameObjects.Image;
   private readonly body: Phaser.GameObjects.Image;
   private readonly outline: Phaser.GameObjects.Image;
+  private readonly dashCover: Phaser.GameObjects.Image;
 
   constructor(scene: Phaser.Scene, frameHeight: number, shadow: Phaser.GameObjects.Image) {
     this.shadow = shadow;
@@ -66,17 +79,18 @@ export class Friend {
     this.outline = scene.add
       .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
+    this.dashCover = createDashCover(scene);
     this.hide();
   }
 
   hide(): void {
-    for (const image of [this.shadow, this.body, this.outline]) {
+    for (const image of [this.shadow, this.body, this.outline, this.dashCover]) {
       image.setVisible(false);
     }
   }
 
   show({ character, animation, frame, facesRight }: PlayerState, place: FriendPlace): void {
-    const { x, y, scale, alpha, depth, outlineAlpha, isBlue } = place;
+    const { x, y, scale, alpha, depth, outlineAlpha, isBlue, dashWait } = place;
     this.body
       .setTexture(playerTextureKey(character, animation, isBlue), frame)
       .setAlpha(alpha)
@@ -85,7 +99,11 @@ export class Friend {
       .setTexture(outlineTextureKey(character, animation), frame)
       .setAlpha(outlineAlpha)
       .setDepth(depth - 0.0001);
-    for (const image of [this.body, this.outline]) {
+    this.dashCover
+      .setTexture(playerTextureKey(character, animation, isBlue), frame)
+      .setAlpha(alpha * dashWait)
+      .setDepth(depth + 0.00005);
+    for (const image of [this.body, this.outline, this.dashCover]) {
       image.setVisible(true).setPosition(x, y).setScale(scale).setFlipX(facesRight);
     }
   }

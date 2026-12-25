@@ -71,6 +71,9 @@ cemetery. Neither of them hurts the player.
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
 | Play the other character | C | Right side, above the jumping area | View (Share, or the small button on the left) |
 
+After a dash, an orange-red color covers the player and fades for 3 seconds. The next dash is possible when
+the color is gone.
+
 The browser remembers the character.
 
 The touch areas are invisible, and are off while a controller is connected.

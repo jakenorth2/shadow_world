@@ -122,6 +122,9 @@ export const SNOW_COLOR: Color = [0xf2, 0xfa, 0xff];
 /** The fireflies in the swamp. */
 export const FIREFLY_COLOR: Color = [0xf4, 0xff, 0x9a];
 
+/** Covers a player who has dashed, and fades until the player can dash again. */
+export const DASH_COLOR: Color = [0xff, 0x4a, 0x1c];
+
 /** The explanation of the controls, in front of the sky. */
 export const HINT_COLOR: Color = pick<Color>([0x3b, 0x1c, 0x12], [0x0e, 0x1a, 0x3a], [0xd6, 0xe8, 0x5b]);
 

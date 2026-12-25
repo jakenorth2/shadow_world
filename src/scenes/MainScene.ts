@@ -106,7 +106,7 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
-import { Friend, createBlueTexture, outlineTextureKey, playerTextureKey } from './friend';
+import { Friend, createBlueTexture, createDashCover, outlineTextureKey, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { loadCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
@@ -132,8 +132,10 @@ const SPRINT_SPEED = 180;
 const DASH_SPEED = 380;
 /** Length of a dash (milliseconds). */
 const DASH_TIME = 170;
-/** Rest between the end of a dash and the next one (milliseconds). */
-const DASH_COOLDOWN = 250;
+/** Time from the start of a dash until the next dash, in milliseconds. A color on the player fades meanwhile. */
+const DASH_COOLDOWN = 3000;
+/** Volume of the dash of the friend, compared to the player's own dash. */
+const FRIEND_DASH_VOLUME = 0.5;
 /** Two taps in the same direction within this time start a dash (milliseconds). */
 const DOUBLE_TAP_TIME = 250;
 const JUMP_SPEED = 330;
@@ -472,6 +474,7 @@ export class MainScene extends Phaser.Scene {
   private playerShadow!: Phaser.GameObjects.Image;
   /** Stands in for the player sprite while the player is above the top-down floor. */
   private raisedPlayer!: Phaser.GameObjects.Image;
+  private dashCover!: Phaser.GameObjects.Image;
   /** Height of the feet above the top-down floor, in side-view pixels. */
   private height = 0;
   private climbSpeed = 0;
@@ -576,6 +579,11 @@ export class MainScene extends Phaser.Scene {
   /** Direction of the current dash, if any. */
   private dash?: Direction;
   private dashEnd = -Infinity;
+  /** When the player can dash again. */
+  private dashReady = -Infinity;
+  /** The same for the friend, whose dash this game only watches. */
+  private friendDashReady = -Infinity;
+  private friendWasDashing = false;
   /** Where the feet were at the start of the last dash step in the top-down view. */
   private dashFrom?: { x: number; y: number; direction: Direction };
   /** Whether the player can still dash once in the air. */
@@ -594,6 +602,8 @@ export class MainScene extends Phaser.Scene {
     }
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
+
+    this.load.audio('dash', 'assets/Sounds/dash.mp3');
 
     for (const { key } of PLAYER_ANIMATIONS) {
       if (key !== 'sit') {
@@ -781,11 +791,13 @@ export class MainScene extends Phaser.Scene {
     if (this.dash && time >= this.dashEnd) {
       this.dash = undefined;
     }
-    const isReady = !this.dash && time >= this.dashEnd + DASH_COOLDOWN;
+    const isReady = !this.dash && time >= this.dashReady;
     const canDash = isReady && (onGround || this.canAirDash);
     const startDash = (direction: Direction) => {
       this.dash = direction;
       this.dashEnd = time + DASH_TIME;
+      this.dashReady = time + DASH_COOLDOWN;
+      this.playDashSound(1);
       this.canAirDash = onGround;
       this.lastTap = { time: -Infinity };
     };
@@ -810,6 +822,18 @@ export class MainScene extends Phaser.Scene {
         this.lastTap = { direction, time };
       }
     }
+  }
+
+  private playDashSound(volume: number): void {
+    // Before the first key press or touch, a browser keeps sounds back and would play them later.
+    if (!this.sound.locked) {
+      this.sound.play('dash', { volume });
+    }
+  }
+
+  /** How much of the time until the next dash is left, from 1 right after the start of a dash to 0. */
+  private dashWait(ready: number): number {
+    return Phaser.Math.Clamp((ready - this.time.now) / DASH_COOLDOWN, 0, 1);
   }
 
   private stopDash(): void {
@@ -2886,6 +2910,7 @@ export class MainScene extends Phaser.Scene {
       .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
       .setOrigin(0.5, 1)
       .setVisible(false);
+    this.dashCover = createDashCover(this);
     this.stopJump();
     this.setLook(loadCharacter(), false);
     // Runs after the physics step, so the outline never lags behind the player.
@@ -2948,6 +2973,15 @@ export class MainScene extends Phaser.Scene {
       .setFlipX(player.flipX)
       .setScale(scale)
       .setDepth(player.depth - 0.0001);
+    const dashWait = this.dashWait(this.dashReady);
+    this.dashCover
+      .setVisible(dashWait > 0)
+      .setTexture(player.texture.key, player.frame.name)
+      .setPosition(player.x, feetY)
+      .setFlipX(player.flipX)
+      .setScale(scale)
+      .setAlpha(dashWait * player.alpha)
+      .setDepth(player.depth + 0.00005);
     this.updatePlayerShadow();
   }
 
@@ -3411,6 +3445,8 @@ export class MainScene extends Phaser.Scene {
     const state = this.friendMotion.at(performance.now());
     if (!state) {
       this.friend.hide();
+      this.friendDashReady = -Infinity;
+      this.friendWasDashing = false;
       this.friendLedge = undefined;
       this.friendSideAlpha = 0;
       return;
@@ -3516,14 +3552,24 @@ export class MainScene extends Phaser.Scene {
       `${Math.round(this.friendSideAlpha * 100)}%`;
     const pose = tilt < 1 && isInOtherLane ? this.otherLanePose(state) : state;
     this.friendLastPlace = { x, feetY };
+    const y = Phaser.Math.Linear(sideY, topDownY, tilt);
+    const scale = Phaser.Math.Linear(sideScale, topDownScale, tilt);
+    if (state.isDashing && !this.friendWasDashing) {
+      this.friendDashReady = this.time.now + DASH_COOLDOWN;
+      if (alpha > 0.5 && this.cameras.main.worldView.contains(x, y)) {
+        this.playDashSound(FRIEND_DASH_VOLUME);
+      }
+    }
+    this.friendWasDashing = state.isDashing;
     this.friend.show({ ...state, ...pose }, {
       x,
-      y: Phaser.Math.Linear(sideY, topDownY, tilt),
-      scale: Phaser.Math.Linear(sideScale, topDownScale, tilt),
+      y,
+      scale,
       alpha,
       depth,
       outlineAlpha: alpha * tilt,
       isBlue: !this.isBlue,
+      dashWait: this.dashWait(this.friendDashReady),
     });
     const isOverPit = !ledge && this.pits.some((pit) => this.isInsidePit(pit, x, feetY - 2));
     this.friend.shadow
