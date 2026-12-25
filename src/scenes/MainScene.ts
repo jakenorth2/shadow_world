@@ -2575,7 +2575,7 @@ export class MainScene extends Phaser.Scene {
     return { ...placement, image, shadow, band: 'inside', home: placement, seed };
   }
 
-  /** Places a creature in every neighborhood. */
+  /** Places a creature in every neighborhood and in every cemetery. */
   private createInhabitants(): void {
     const obstacles = this.findCreatureObstacles();
     this.sceneryGroups.forEach((group, index) => {

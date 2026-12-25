@@ -57,8 +57,8 @@ map. The `B` key shows or hides the lanes and a few facts.
 
 ## Creatures
 
-On the other maps, an archer walks around in every neighborhood of the country. The archer
-does not hurt the player.
+On the other maps, an archer walks around in every neighborhood of the country, and a bat flies around every
+cemetery. Neither of them hurts the player.
 
 ## Controls
 

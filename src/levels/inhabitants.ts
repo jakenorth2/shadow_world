@@ -3,9 +3,10 @@ import { SCENERY_FRAMES, type SceneryName } from './level1';
 import { createRandom } from './random';
 import type { SceneryPlacement } from './scatter';
 
-/** The creature that lives in every group of these pieces: in the neighborhoods. */
+/** The creature that lives in every group of these pieces: in the neighborhoods and in the cemeteries. */
 export const INHABITANTS: Partial<Record<SceneryName, CreatureName>> = {
   house: 'banditArcher',
+  graves: 'bat',
 };
 
 /** How far in front of a piece the creature starts, and how far past the sides of the piece, in pixels. */
@@ -16,7 +17,7 @@ const MIN_REACH = 50;
 const ATTEMPTS = 80;
 
 /**
- * Finds a place for the creature of a group, in front of one of the houses. The group
+ * Finds a place for the creature of a group, in front of one of the houses or burial mounds. The group
  * starts with those pieces. `findReach` tells how far a creature can go from a place, or 0 if something
  * is in the way there.
  */
