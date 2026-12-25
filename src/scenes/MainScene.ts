@@ -111,7 +111,7 @@ import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
 import { Friend, createBlueTexture, createCover, fadeCover, outlineTextureKey, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
-import { loadCharacter, saveCharacter } from './character';
+import { loadCharacter, otherCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
 import { ShockOrb } from './shockOrb';
@@ -189,6 +189,9 @@ const SHOCK_FLASH_TIME = 70;
 const NOTE_ROOM = 16;
 /** How many random places the music note tries. */
 const NOTE_ATTEMPTS = 3000;
+/** The wandering character looks for a place with this much room for the way around, in pixels. */
+const WANDERER_REACH = 80;
+const WANDERER_ATTEMPTS = 300;
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -517,6 +520,10 @@ export class MainScene extends Phaser.Scene {
   private sceneryGroups: SceneryPlacement[][] = [];
   private note?: MusicNote;
   private isFriendAtNote = false;
+  /** The character that the player does not play, who wanders around while the player is alone. */
+  private wanderer?: CreaturePiece;
+  /** Whether the player has already met a friend, and so got a character. */
+  private hasMetFriend = false;
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
@@ -653,7 +660,7 @@ export class MainScene extends Phaser.Scene {
     // The debug maps can have every creature. The other maps only have the ones of the groups.
     const creatures = isDebugMap(readMapSeed())
       ? (Object.keys(CREATURES) as CreatureName[])
-      : Object.values(INHABITANTS);
+      : [...Object.values(INHABITANTS), ...(isSharedMap(readMapSeed()) ? [] : CHARACTERS)];
     for (const name of creatures) {
       const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
       const load = (key: string, path: string, width: number) =>
@@ -691,6 +698,10 @@ export class MainScene extends Phaser.Scene {
     seedRandom(`${seed}/creatures`);
     this.createInhabitants();
     this.createNote();
+    // On a shared map, the first player starts as the boy. The second player gets the other character.
+    this.character = isSharedMap(seed) ? 'boy' : loadCharacter();
+    this.hasMetFriend = false;
+    this.createWanderer();
     this.createDebugLayer();
     this.createTiles();
     this.selectLane(laneAt(this.mapFeetY));
@@ -2664,9 +2675,9 @@ export class MainScene extends Phaser.Scene {
     return piece;
   }
 
-  private createCreature(placement: CreaturePlacement, seed: string): CreaturePiece {
-    const { creature, x, floorY } = placement;
-    const { frameWidth, frameRate, middle, width, walk, shadow: shadowSize } = findCreature(creature);
+  /** Creates the animations of a kind of creature, if they do not exist yet. */
+  private createCreatureAnimations(creature: CreatureName): void {
+    const { frameRate, walk } = findCreature(creature);
     const key = `creature-${creature}`;
     if (!this.anims.exists(key)) {
       const frames = this.anims.generateFrameNumbers(key);
@@ -2680,6 +2691,13 @@ export class MainScene extends Phaser.Scene {
         });
       }
     }
+  }
+
+  private createCreature(placement: CreaturePlacement, seed: string): CreaturePiece {
+    const { creature, x, floorY } = placement;
+    const { frameWidth, middle, width, shadow: shadowSize } = findCreature(creature);
+    const key = `creature-${creature}`;
+    this.createCreatureAnimations(creature);
     const image = this.add.sprite(x, floorY, key).setOrigin(middle / frameWidth, 1);
     // Two creatures of the same kind do not move in step.
     image.play({ key, startFrame: randomInteger(0, this.anims.get(key)!.frames.length - 1) });
@@ -2843,6 +2861,37 @@ export class MainScene extends Phaser.Scene {
       .setScale(1, tilt)
       .setAlpha(Math.min(alpha, tilt))
       .setVisible(tilt > 0);
+  }
+
+  /** Lets the character that the player does not play wander around somewhere on the map. */
+  private createWanderer(): void {
+    this.wanderer = undefined;
+    // On a debug map, only the player places things. On a shared map, the friend is the company.
+    if (this.debugMap || isSharedMap(this.seed)) {
+      return;
+    }
+    const seed = `${this.seed}/wanderer`;
+    const random = createRandom(seed);
+    const obstacles = this.findCreatureObstacles();
+    let best: { placement: CreaturePlacement; reach: number } | undefined;
+    for (let attempt = 0; attempt < WANDERER_ATTEMPTS && (best?.reach ?? 0) < WANDERER_REACH; attempt++) {
+      const placement = {
+        creature: otherCharacter(this.character),
+        x: Math.round(random() * MAP_SIZE),
+        floorY: Math.round(random() * MAP_SIZE),
+      };
+      if (this.isFloorFree(placement.x, placement.floorY)) {
+        const { reach } = this.planRoute(placement, seed, obstacles);
+        if (reach > (best?.reach ?? 0)) {
+          best = { placement, reach };
+        }
+      }
+    }
+    if (best) {
+      this.wanderer = this.createCreature(best.placement, seed);
+      this.wanderer.route = this.planRoute(best.placement, seed, obstacles);
+      this.creatures.push(this.wanderer);
+    }
   }
 
   /** Places a music note at a random free spot, the same one for everybody on this map. */
@@ -3087,7 +3136,7 @@ export class MainScene extends Phaser.Scene {
     this.orb = new ShockOrb(this);
     this.friendOrb = new ShockOrb(this);
     this.stopJump();
-    this.setLook(loadCharacter(), false);
+    this.setLook(this.character, false);
     // Runs after the physics step, so the outline never lags behind the player.
     this.events.on('postupdate', this.updateOutline, this);
     this.events.once('shutdown', () => this.events.off('postupdate', this.updateOutline, this));
@@ -3222,7 +3271,12 @@ export class MainScene extends Phaser.Scene {
       onMessage: (message, isFromFirst) => {
         const state = parsePlayerState(message);
         if (state) {
-          // The first player keeps the color, and the second player takes the other one.
+          // The first player keeps the character, and the second player starts as the other one.
+          if (isFromFirst && !this.hasMetFriend) {
+            this.setLook(otherCharacter(state.character), this.isBlue);
+          }
+          this.hasMetFriend = true;
+          // The same for the color, which always stays different.
           if (isFromFirst && this.isBlue === state.isBlue) {
             this.setLook(this.character, !state.isBlue);
           }
@@ -3486,9 +3540,15 @@ export class MainScene extends Phaser.Scene {
   }
 
   private changeCharacter(): void {
-    const next = (CHARACTERS.indexOf(this.character) + 1) % CHARACTERS.length;
-    this.setLook(CHARACTERS[next], this.isBlue);
-    saveCharacter(this.character);
+    if (this.wanderer) {
+      this.wanderer.creature = this.character;
+      this.createCreatureAnimations(this.character);
+    }
+    this.setLook(otherCharacter(this.character), this.isBlue);
+    // On a shared map, the characters depend on who comes first.
+    if (!isSharedMap(this.seed)) {
+      saveCharacter(this.character);
+    }
   }
 
   /** Changes the character and the cape in every picture of the player. */

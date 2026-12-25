@@ -80,7 +80,9 @@ map. The note floats up and down, and plays a sound when a player walks over the
 After a dash, an orange-red color covers the player and fades for 3 seconds. The next dash is possible when
 the color is gone. The electric orb has the same cooldown, with a blue color.
 
-The browser remembers the character.
+In single player, the other character wanders around somewhere on the map, except on the debug maps. The `C`
+key swaps the two. The browser remembers the character. On a map for two players, nobody wanders around: the
+first player starts as the boy and the second player as the girl, and the `C` key only changes the own character.
 
 The touch areas are invisible, and are off while a controller is connected.
 

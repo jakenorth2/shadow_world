@@ -128,9 +128,15 @@ export const CREATURES = {
   },
   girl: {
     folder: 'Girl', file: 'girl_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
-    middle: 32, width: 8, height: 17,
+    middle: 32, width: 8, height: 17, shadow: { width: 11, height: 5 },
     speed: 28,
     walk: { file: 'girl_walk', frameRate: 8 },
+  },
+  boy: {
+    folder: 'Player/Sprite Sheet', file: 'player_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
+    middle: 32, width: 8, height: 17, shadow: { width: 11, height: 5 },
+    speed: 28,
+    walk: { file: 'player_walk', frameRate: 8 },
   },
 } satisfies Record<string, Creature>;
 
