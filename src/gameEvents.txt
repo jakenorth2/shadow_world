@@ -1,0 +1,44 @@
+# Game events
+#
+# Each event starts with "on", and ends with a colon.
+# Each line below the event is one instruction. The instructions happen in order from top to bottom.
+# Lines that start with "#" are notes for developers.
+#
+# Events:
+#   on game start:                            (only with messages and timeouts)
+#   on player collect first music note:       (or second, third, ... tenth, 11th, 12th, ...)
+#   on player collect any other music note:   (every note without an event of its own)
+#
+# Instructions:
+#   note disappears
+#   note plays
+#   next whole note in note progression spawns in game
+#   msg "Any text"                          (or message: "Any text", or only "Any text")
+#   timeout 5s                              (waits before the lines below it; 5s is 5 seconds, 1m is 1 minute)
+#   mack "Any text"                         (Mack says the text, and his portrait shows)
+#
+# Note progression: C2 D2 E2 F2 G2 A2 B2 C3 D3 E3 F3 G3 A3 B3 C4
+on game start:
+timeout 5s
+msg "Hello"
+timeout 3s
+"Goodbye"     
+
+on player collect first music note:
+note disappears
+note plays
+next whole note in note progression spawns in game
+message: "Music evokes emotion. But alone, a music note is simple and pure."
+
+on player collect second music note:
+note disappears
+note plays
+next whole note in note progression spawns in game
+message: "Two notes create a feeling. Feelings go up, and feelings go down."
+timeout 10 seconds
+message: "Scripting system working."
+
+on player collect any other music note:
+note disappears
+note plays
+next whole note in note progression spawns in game

@@ -104,6 +104,9 @@ import {
 import { Fire, drawLogs } from './bonfire';
 import { MoundOutline } from './moundOutline';
 import { MusicNote } from './musicNote';
+import gameEventsText from '../gameEvents.txt?raw';
+import { parseGameEvents, type Instruction } from './gameEvents';
+import type { Speaker } from './speakers';
 import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
@@ -190,10 +193,24 @@ const SHOCK_FLASH_TIME = 70;
 const NOTE_ROOM = 16;
 /** How many random places the music note tries. */
 const NOTE_ATTEMPTS = 3000;
-const NOTE_MESSAGE =
-  'Every note is different. Music evokes emotion.\nBut alone, a note is simple and pure.';
-/** How long the message of the music note takes to appear and to disappear, and how long it stays (milliseconds). */
-const NOTE_MESSAGE_TIME = { fadeIn: 800, stay: 5000, fadeOut: 800 };
+/** The music notes in the order in which they appear, which are also the names of the sounds. */
+const NOTE_PROGRESSION = [
+  'c2', 'd2', 'e2', 'f2', 'g2', 'a2', 'b2',
+  'c3', 'd3', 'e3', 'f3', 'g3', 'a3', 'b3',
+  'c4',
+] as const;
+type NoteName = (typeof NOTE_PROGRESSION)[number];
+/** What happens in the game, written in gameEvents.txt. */
+const GAME_EVENTS = parseGameEvents(gameEventsText);
+/** How long a message of a game event takes to appear and to disappear, and how long it stays at least (milliseconds). */
+const EVENT_MESSAGE_TIME = { fadeIn: 800, stay: 5000, fadeOut: 800 };
+/** How many words an average adult reads silently in a minute. */
+const READING_SPEED = 238;
+/** Extra time to notice a new message before reading (milliseconds). */
+const NOTICE_MESSAGE_TIME = 1000;
+/** How long an average adult needs to notice and read a text, in milliseconds. */
+const readingTime = (text: string): number =>
+  NOTICE_MESSAGE_TIME + (text.split(/\s+/).filter(Boolean).length / READING_SPEED) * 60_000;
 /** The wandering character looks for a place with this much room for the way around, in pixels. */
 const WANDERER_REACH = 80;
 const WANDERER_ATTEMPTS = 300;
@@ -653,7 +670,9 @@ export class MainScene extends Phaser.Scene {
 
     this.load.audio('dash', 'assets/Sounds/dash.mp3');
     this.load.audio('orb', 'assets/Sounds/orb.mp3');
-    this.load.audio('c2', 'assets/Sounds/c2.mp3');
+    for (const name of NOTE_PROGRESSION) {
+      this.load.audio(name, `assets/Sounds/${name}.mp3`);
+    }
 
     for (const { key } of PLAYER_ANIMATIONS) {
       if (key !== 'sit') {
@@ -703,7 +722,7 @@ export class MainScene extends Phaser.Scene {
     this.createGroundDirt();
     seedRandom(`${seed}/creatures`);
     this.createInhabitants();
-    this.createNote();
+    this.createNote(0);
     // On a shared map, the first player starts as Mack. The second player gets the other character.
     this.character = isSharedMap(seed) ? 'mack' : loadCharacter();
     this.hasMetFriend = false;
@@ -732,6 +751,8 @@ export class MainScene extends Phaser.Scene {
     this.applyTilt(0);
     this.startView('side');
     this.connectFriend();
+    this.runInstructions(GAME_EVENTS.start);
+    this.showEventProblems();
     if (this.debugMap) {
       this.startDebugMap();
     }
@@ -882,7 +903,7 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private playSound(key: 'dash' | 'orb' | 'c2', volume: number): void {
+  private playSound(key: 'dash' | 'orb' | NoteName, volume: number): void {
     // Before the first key press or touch, a browser keeps sounds back and would play them later.
     if (!this.sound.locked) {
       this.sound.play(key, { volume });
@@ -2896,15 +2917,18 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** Places a music note at a random free spot, the same one for everybody on this map. */
-  private createNote(): void {
+  /**
+   * Places a music note of the progression at a random free spot, the same one for everybody on this map.
+   * There is one note at a time, and none after the end of the progression.
+   */
+  private createNote(step: number): void {
     this.note = undefined;
     this.isFriendAtNote = false;
     // On a debug map, only the player places things.
-    if (this.debugMap) {
+    if (this.debugMap || step >= NOTE_PROGRESSION.length) {
       return;
     }
-    const random = createRandom(`${this.seed}/note`);
+    const random = createRandom(`${this.seed}/note${step || ''}`);
     const between = (min: number, max: number) => Math.round(min + random() * (max - min));
     for (let attempt = 0; attempt < NOTE_ATTEMPTS; attempt++) {
       const x = between(NOTE_ROOM, MAP_SIZE - NOTE_ROOM);
@@ -2912,7 +2936,7 @@ export class MainScene extends Phaser.Scene {
       const floorY = lane * LANE_HEIGHT + between(NOTE_ROOM, LANE_HEIGHT - NOTE_ROOM);
       if (this.isFloorFree(x, floorY) && this.isInFullView(x, floorY)) {
         const shadow = this.createShadow('shadow-note', [{ x: 1, y: 0, width: 10, height: 5 }]);
-        this.note = new MusicNote(this, x, floorY, shadow, OUTLINE_COLOR);
+        this.note = new MusicNote(this, x, floorY, step, shadow, OUTLINE_COLOR);
         return;
       }
     }
@@ -2936,7 +2960,7 @@ export class MainScene extends Phaser.Scene {
     return isBesideTerrain && isBesideScenery;
   }
 
-  /** Lets the music note float, and plays the note when the player walks over it. */
+  /** Lets the music note float, and starts the event of the note when the player walks over the note. */
   private updateNote(): void {
     const { note, player } = this;
     if (!note) {
@@ -2952,11 +2976,68 @@ export class MainScene extends Phaser.Scene {
       ? { x: player.x, height: this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y }
       : { x: player.x, feetY: player.y + FEET_OFFSET, height: this.height };
     if (note.touch(isInLane && note.isTouchedBy(visitor, PLAYER_BODY.width))) {
-      this.playSound('c2', 1);
-      // Both are at the top of the screen.
-      this.tweens.killTweensOf(this.notice);
-      this.notice.setAlpha(0);
-      this.message.show(NOTE_MESSAGE, NOTE_MESSAGE_TIME);
+      this.runInstructions(GAME_EVENTS.collect.get(note.step + 1) ?? GAME_EVENTS.collectOther, note);
+    }
+  }
+
+  /** Follows the instructions of an event in gameEvents.txt. The note is the one that the player collected, if any. */
+  private runInstructions(instructions: Instruction[], note?: MusicNote): void {
+    let lastMessage: string | undefined;
+    for (const [index, instruction] of instructions.entries()) {
+      switch (instruction.kind) {
+        case 'disappear':
+          note?.destroy();
+          if (this.note === note) {
+            this.note = undefined;
+          }
+          break;
+        case 'play':
+          if (note) {
+            this.playSound(NOTE_PROGRESSION[note.step], 1);
+          }
+          break;
+        case 'spawnNext':
+          if (note) {
+            this.note?.destroy();
+            this.createNote(note.step + 1);
+            this.showNote();
+          }
+          break;
+        case 'message':
+          if (lastMessage !== undefined) {
+            // Without a timeout in between, the next message waits until the player has read the last one.
+            this.time.delayedCall(EVENT_MESSAGE_TIME.fadeIn + readingTime(lastMessage), () =>
+              this.runInstructions(instructions.slice(index), note),
+            );
+            return;
+          }
+          lastMessage = instruction.text;
+          this.showEventMessage(instruction.text, instruction.speaker);
+          break;
+        case 'timeout':
+          this.time.delayedCall(instruction.seconds * 1000, () =>
+            this.runInstructions(instructions.slice(index + 1), note),
+          );
+          return;
+      }
+    }
+  }
+
+  private showEventMessage(text: string, speaker?: Speaker): void {
+    // Both are at the top of the screen.
+    this.tweens.killTweensOf(this.notice);
+    this.notice.setAlpha(0);
+    const stay = Math.max(EVENT_MESSAGE_TIME.stay, readingTime(text));
+    this.message.show(text, { ...EVENT_MESSAGE_TIME, stay }, speaker);
+  }
+
+  /** Tells the writer of gameEvents.txt which lines the game does not understand. */
+  private showEventProblems(): void {
+    const { problems } = GAME_EVENTS;
+    if (problems.length > 0) {
+      console.error(`Mistakes in the game events:\n${problems.join('\n')}`);
+      const more = problems.length > 1 ? `\n(and ${problems.length - 1} more)` : '';
+      this.showEventMessage(`${problems[0]}${more}`);
     }
   }
 
@@ -3847,7 +3928,7 @@ export class MainScene extends Phaser.Scene {
       state.lane === laneAt(note.floorY) &&
       note.isTouchedBy({ x, height, feetY: state.isInSideView ? undefined : feetY }, PLAYER_BODY.width);
     if (isAtNote && !this.isFriendAtNote && isOnScreen) {
-      this.playSound('c2', FRIEND_VOLUME);
+      this.playSound(NOTE_PROGRESSION[note.step], FRIEND_VOLUME);
     }
     this.isFriendAtNote = isAtNote;
     this.friend.show({ ...state, ...pose }, {

@@ -53,6 +53,8 @@ export class MusicNote {
     private readonly scene: Phaser.Scene,
     readonly x: number,
     readonly floorY: number,
+    /** Place in the note progression, from 0. */
+    readonly step: number,
     private readonly shadow: Phaser.GameObjects.Image,
     outlineColor: string,
   ) {
@@ -105,6 +107,12 @@ export class MusicNote {
       height > -REACH &&
       height < RISE
     );
+  }
+
+  destroy(): void {
+    this.image.destroy();
+    this.outline.destroy();
+    this.shadow.destroy();
   }
 
   /** Remembers whether the player touches the note. Returns true only when a new touch begins. */

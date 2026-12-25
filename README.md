@@ -63,8 +63,18 @@ cemetery. Neither of them hurts the player.
 ## Music note
 
 Every map except the debug maps has one black music note at a random place, always the same place on the same
-map. The note floats up and down, and plays a sound when a player walks over the note. The player who
-walks over the note also sees a message at the top of the screen.
+map. The note floats up and down. What happens when the player collects a note is written in
+`src/gameEvents.txt`: usually the note disappears and plays, and the next note of the progression from C2 to
+C4 appears somewhere else. Each player collects notes separately, and starts again when the page loads.
+
+## Game events
+
+`src/gameEvents.txt` contains the events of the game in plain text, and explains at the top which events and
+instructions exist. A line such as `mack "I'm Mack"` lets Mack talk, with his portrait beside the message. The characters
+who can talk are in `src/scenes/speakers.ts`. Without a timeout between two messages, the second message waits
+until an average adult has read the first one. When the game does not
+understand a line, the game skips the line, and shows the line with a suggestion. `npm run build` stops with the
+same list, so a script with a mistake is never published.
 
 ## Controls
 
