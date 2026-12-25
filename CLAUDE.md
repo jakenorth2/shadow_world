@@ -11,6 +11,8 @@ that the game does not understand.
 - Ask first: instructions with two possible meanings, instructions that need new code, and possible typos inside
   messages or dialogue, because the wording is the user's.
 - Never mention or ask about capitalization in messages or dialogue.
+- Never ask about the timing of camera instructions. The camera moves at the place in the script where the
+  instruction is, without waiting until a message has been read.
 
 Only check when the user asks, and do not watch the file. Change only the lines that need a fix, because the user
 often has the file open in the editor.
