@@ -40,6 +40,8 @@ export class PitShape {
   /** Size of the picture. The middle of the picture is the middle of the pit. */
   readonly width: number;
   readonly height: number;
+  /** The highest point of the hole, measured from the middle of the pit. Always below 0. */
+  readonly top: number;
   private readonly marks: Uint8Array;
   private readonly random: () => number;
 
@@ -66,6 +68,7 @@ export class PitShape {
       }
     }
     this.addCracks(edge);
+    this.top = Math.floor(this.marks.indexOf(HOLE) / this.width) - this.height / 2;
   }
 
   /** Whether a point is in the hole. The point is measured from the middle of the pit. */

@@ -259,6 +259,11 @@ const MOUND_HEAPS = [
 const TERRAIN_SLIDE = 400;
 /** Width of the pits, mounds and platforms from the north when they reach the horizon: 1 is normal. */
 const HORIZON_SIZE = 0.5;
+/**
+ * A pit in the north that reaches out of the window hangs on the horizon while the view changes. The
+ * pit moves there during this first part of the way from the top-down view.
+ */
+const HORIZON_PIN_SHARE = 0.3;
 /** How far down the picture of a pit the wall reaches its darkest color: 1 is the whole height. */
 const PIT_WALL_SHARE = 0.8;
 /** How long the player takes to disappear into a pit in the top-down view (milliseconds). */
@@ -1448,9 +1453,9 @@ export class MainScene extends Phaser.Scene {
 
     // The floor grows upwards from the top edge of the ground.
     this.floor.clear();
+    const laneStart = Math.min(0, this.laneTop - this.topDownScroll);
+    const farEdge = Math.round(Phaser.Math.Linear(GROUND_ROW * TILE, laneStart, tilt));
     if (tilt > 0) {
-      const laneStart = Math.min(0, this.laneTop - this.topDownScroll);
-      const farEdge = Math.round(Phaser.Math.Linear(GROUND_ROW * TILE, laneStart, tilt));
       // The floor goes on behind the ground, so that the walls of the pits fade into the floor.
       const nearEdge = Math.max(GROUND_ROW * TILE + slide, LEVEL_PIXEL_HEIGHT);
       // The black ground of the side view gets its brown color while the camera moves.
@@ -1482,6 +1487,7 @@ export class MainScene extends Phaser.Scene {
       }
       image.setVisible(tilt > 0);
     }
+    this.pinPitsToHorizon(tilt, cameraTop + farEdge);
     for (const { image, band } of this.mounds) {
       // The pictures stay in the side view, so that they keep their place between the scenery.
       image.setVisible(tilt > 0 || band === 'inside');
@@ -1615,6 +1621,36 @@ export class MainScene extends Phaser.Scene {
     this.creatures.forEach((creature) => this.showCreature(creature));
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
+  }
+
+  /**
+   * Keeps the pits of the lanes farther north below the horizon while the view changes. The top edge of
+   * a pit that would rise into the sky stays on the horizon, and a platform in the pit comes along.
+   */
+  private pinPitsToHorizon(tilt: number, horizon: number): void {
+    const share = Math.min(1, (1 - tilt) / HORIZON_PIN_SHARE);
+    const pinning = share * share * (3 - 2 * share);
+    for (const { image, shape, x, width, mapY } of this.pits) {
+      image.setCrop();
+      if (mapY >= this.laneTop || tilt === 0 || tilt === 1) {
+        continue;
+      }
+      const above = horizon - (image.y + shape.top * tilt);
+      if (above > 0) {
+        const shift = Math.round(above * pinning);
+        image.y += shift;
+        for (const platform of this.floaters) {
+          if (platform.mapY === mapY && platform.x >= x && platform.x < x + width) {
+            platform.image.y += shift;
+          }
+        }
+      }
+      // Nothing of the pit shows in the sky: no cracks, and no edge that is still on the way.
+      const hidden = Math.ceil((horizon - image.y) / tilt + shape.height / 2);
+      if (hidden > 0) {
+        image.setCrop(0, hidden, shape.width, Math.max(0, shape.height - hidden));
+      }
+    }
   }
 
   /** Draws the mounds and platforms in the current band again for a new camera tilt. */
