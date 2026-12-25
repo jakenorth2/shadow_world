@@ -91,6 +91,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       graves: 'graves',
       signpost: 'signpost',
       bonfire: 'bonfire',
+      tent: 'tent',
     }),
   },
   {

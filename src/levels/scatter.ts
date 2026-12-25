@@ -18,9 +18,10 @@ const MAX_ATTEMPTS = 1000;
 /** Share of the fences that become a row, and the largest number of fences in a row. */
 const FENCE_ROW_CHANCE = 0.2;
 const FENCE_ROW_LENGTH = 3;
-/** Least distance from a single house to a neighborhood, and from a single burial mound to the others. */
+/** Least distance from a single house to a neighborhood, in pixels. */
 const HOUSE_GAP = 200;
-const GRAVES_GAP = 200;
+/** Least distance between single pieces of the same kind, and to a group of that kind, in pixels. */
+const LONE_GAPS: Partial<Record<SceneryName, number>> = { graves: 200, tent: 300 };
 /** Depth of the oval pits and mounds on the top-down map, compared to their width. */
 export const OVAL_FLATNESS = 0.5;
 /** Tiles at both ends of the level that stay flat. The player starts at the left end. */
@@ -183,7 +184,7 @@ export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]):
   return areas;
 }
 
-/** Scatters the scenery over a square map, clear of the terrain and of the neighborhoods and cemeteries. */
+/** Scatters the scenery over a square map, clear of the terrain and of the groups, such as neighborhoods. */
 export function scatterScenery(
   mapSize: number,
   tileSize: number,
@@ -197,7 +198,6 @@ export function scatterScenery(
     ...groups.map(coverPicture),
   ];
   const homes = groups.filter(({ frame }) => frame === 'house').map(coverPicture);
-  const graves = groups.filter(({ frame }) => frame === 'graves').map(coverPicture);
   // Place the widest pieces first, while there is still plenty of room.
   const names = (Object.keys(WORLD.sceneryCounts) as SceneryName[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
@@ -205,6 +205,8 @@ export function scatterScenery(
 
   for (const frame of names) {
     const { width, height } = SCENERY_FRAMES[frame];
+    const loneGap = LONE_GAPS[frame];
+    const sameKind = groups.filter((piece) => piece.frame === frame).map(coverPicture);
     const wanted = WORLD.sceneryCounts[frame]!;
     const total = typeof wanted === 'number' ? wanted : randomInteger(wanted.min, wanted.max);
     for (let count = 0; count < total; count++) {
@@ -215,13 +217,11 @@ export function scatterScenery(
         if (
           hasGap(area, occupied) &&
           (frame !== 'house' || hasGap(area, homes, HOUSE_GAP)) &&
-          (frame !== 'graves' || hasGap(area, graves, GRAVES_GAP))
+          (!loneGap || hasGap(area, sameKind, loneGap))
         ) {
           placements.push({ frame, x, floorY });
           occupied.push(area);
-          if (frame === 'graves') {
-            graves.push(area);
-          }
+          sameKind.push(area);
           break;
         }
       }

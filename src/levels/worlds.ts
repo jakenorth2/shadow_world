@@ -87,6 +87,8 @@ export interface Range {
 /** Every world has the same cemeteries, and a few single burial mounds away from the cemeteries. */
 const CEMETERIES: World['cemeteries'] = { count: { min: 1, max: 2 }, mounds: { min: 2, max: 4 } };
 const SINGLE_GRAVES: Range = { min: 1, max: 3 };
+/** Every world also has a few old tents. One more tent always stands near the bonfire. */
+const TENTS: Range = { min: 1, max: 2 };
 
 /**
  * Pieces with a fixed place on the top-down map of every world, in pixels. The bonfire burns in the
@@ -149,6 +151,7 @@ const COUNTRY: World = {
     pine: 22,
     bigTree: 14,
     graves: SINGLE_GRAVES,
+    tent: TENTS,
     fence: 12,
     crookedTree: 8,
     signpost: 8,
@@ -243,6 +246,7 @@ const MOUNTAIN: World = {
     tower: 5,
     arch: 5,
     graves: SINGLE_GRAVES,
+    tent: TENTS,
     ribs: 5,
     dragonSkull: 5,
     leaningTower: 4,
@@ -317,6 +321,7 @@ const SWAMP: World = {
     thorns: 10,
     tree: 8,
     graves: SINGLE_GRAVES,
+    tent: TENTS,
     signpost: 6,
     brokenFence: 6,
     skeleton: 5,

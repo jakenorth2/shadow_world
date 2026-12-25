@@ -37,6 +37,7 @@ import {
   type DebugMap,
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
+import { placeCampTent } from '../levels/campTent';
 import { placeCemeteries } from '../levels/cemeteries';
 import { placeNeighborhoods } from '../levels/neighborhoods';
 import { placePathArches, placePathFences } from '../levels/pathScenery';
@@ -121,6 +122,7 @@ import {
   type BranchPoint,
   type ShadowOval,
 } from './shadows';
+import { drawTent } from './tent';
 
 const TILE = 16;
 const WALK_SPEED = 110;
@@ -2449,6 +2451,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
     context.putImageData(pixels, 0, 0);
+    drawTent(context, SCENERY_FRAMES.tent.x, SCENERY_FRAMES.tent.y, share);
     texture.refresh();
     for (const name of names) {
       const { x, y, width: areaWidth, height: areaHeight } = SCENERY_FRAMES[name];
@@ -2464,20 +2467,22 @@ export class MainScene extends Phaser.Scene {
     }
     if (!this.debugMap) {
       const terrain = [...this.pits, ...this.mounds, ...this.floaters];
+      const camp = placeCampTent(TILE, LANE_HEIGHT, terrain, `${this.seed}/camp`);
       const neighborhoods = placeNeighborhoods(
         MAP_SIZE,
         TILE,
         terrain,
+        camp,
         `${this.seed}/neighborhoods`,
       ).flat();
       const cemeteries = placeCemeteries(
         MAP_SIZE,
         TILE,
         terrain,
-        neighborhoods,
+        [...camp, ...neighborhoods],
         `${this.seed}/cemeteries`,
       ).flat();
-      const groups = [...neighborhoods, ...cemeteries];
+      const groups = [...camp, ...neighborhoods, ...cemeteries];
       const placements = flipScenery(
         scatterScenery(MAP_SIZE, TILE, terrain, groups),
         `${this.seed}/flips`,

@@ -28,7 +28,7 @@ export function placeCemeteries(
   mapSize: number,
   tileSize: number,
   terrain: TerrainPlacement[],
-  neighborhoods: SceneryPlacement[],
+  others: SceneryPlacement[],
   seed: string,
 ): SceneryPlacement[][] {
   // Separate random numbers, so that the cemeteries do not depend on the rest of the scenery.
@@ -36,7 +36,7 @@ export function placeCemeteries(
   const between = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const obstacles = [
     ...terrain.map((feature) => coverArea(feature, tileSize)),
-    ...[...FIXED_SCENERY, ...neighborhoods].map(coverPicture),
+    ...[...FIXED_SCENERY, ...others].map(coverPicture),
   ];
 
   const createCemetery = (rows: number[]): SceneryPlacement[] => {

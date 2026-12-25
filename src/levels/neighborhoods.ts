@@ -36,6 +36,7 @@ export function placeNeighborhoods(
   mapSize: number,
   tileSize: number,
   terrain: TerrainPlacement[],
+  camp: SceneryPlacement[],
   seed: string,
 ): SceneryPlacement[][] {
   if (!WORLD.neighborhoods) {
@@ -47,7 +48,7 @@ export function placeNeighborhoods(
   const between = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const obstacles = [
     ...terrain.map((feature) => coverArea(feature, tileSize)),
-    ...FIXED_SCENERY.map(coverPicture),
+    ...[...FIXED_SCENERY, ...camp].map(coverPicture),
   ];
 
   /** Whether a piece is on the map, and has room beside everything except the pieces it touches. */

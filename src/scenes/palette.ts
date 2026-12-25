@@ -77,6 +77,27 @@ export const SCENERY_COLORS: readonly { art: Color; side: Color; topDown: Color 
   ],
 );
 
+/** The colors of the tent, by the signs in `tent.ts`. The cloth has the same colors as the other scenery. */
+export const TENT_COLORS: Record<string, { side: Color; topDown: Color }> = {
+  '#': SCENERY_COLORS[0],
+  o: SCENERY_COLORS[1],
+  f: pick<{ side: Color; topDown: Color }>(
+    { side: [0x36, 0x19, 0x11], topDown: [0x4e, 0x25, 0x19] },
+    { side: [0x0b, 0x13, 0x30], topDown: [0x20, 0x35, 0x58] },
+    { side: [0x07, 0x17, 0x0c], topDown: [0x1f, 0x40, 0x19] },
+  ),
+  i: pick<{ side: Color; topDown: Color }>(
+    { side: [0x1c, 0x0c, 0x08], topDown: [0x2a, 0x13, 0x0c] },
+    { side: [0x05, 0x0a, 0x1c], topDown: [0x0a, 0x11, 0x24] },
+    { side: [0x04, 0x0c, 0x07], topDown: [0x08, 0x15, 0x0b] },
+  ),
+  j: pick<{ side: Color; topDown: Color }>(
+    { side: [0x26, 0x11, 0x0b], topDown: [0x36, 0x19, 0x11] },
+    { side: [0x08, 0x0e, 0x26], topDown: [0x10, 0x1b, 0x34] },
+    { side: [0x06, 0x12, 0x0a], topDown: [0x10, 0x20, 0x10] },
+  ),
+};
+
 /** Colors of the background layers that the game replaces: the warm mountains become cold and blue. */
 export const BACKGROUND_COLORS: readonly { art: Color; color: Color }[] = pick<
   readonly { art: Color; color: Color }[]

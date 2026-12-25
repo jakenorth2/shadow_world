@@ -83,6 +83,8 @@ export const SCENERY_FRAMES = {
   arch: { x: 67, y: 356, width: 59, height: 60 },
   // Not in the artwork: the game draws the logs of the bonfire into this empty area.
   bonfire: { x: 372, y: 20, width: 36, height: 17 },
+  // Not in the artwork either: the game draws the tent.
+  tent: { x: 319, y: 4, width: 47, height: 28 },
   // From here on: ruins, bones and rocks for the mountains.
   ruin: { x: 177, y: 199, width: 59, height: 25 },
   brokenWall: { x: 241, y: 193, width: 62, height: 31 },
@@ -158,6 +160,7 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   cart: [{ x: 0, width: 76, depth: 12 }],
   graves: [{ x: 3, width: 42, depth: 8 }],
   bonfire: [{ x: 1, width: 34, depth: 9 }],
+  tent: [{ x: 1, width: 45, depth: 9 }],
   // Buildings. The house is as shallow as the trees. The arch has two pillars with a passage between them.
   house: [{ x: 3, width: 154, depth: 10 }],
   arch: [
