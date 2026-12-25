@@ -6,22 +6,23 @@ const PAD_MIDDLE = 0.12;
 const DIAGONAL = 0.58;
 
 /**
- * The areas are invisible, and their sizes are a share of the window. Held sideways, the areas lie
- * over the game. Held upright, the areas fit below the game.
+ * The areas are invisible, and their sizes are a share of the window. They stay close to the sides,
+ * where the thumbs are, and leave the middle free. Held sideways, the areas lie over the game. Held
+ * upright, the areas fit below the game.
  */
 const STYLE = `
 .touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
 .touch[hidden] { display: none; }
 .touch > div { position: absolute; pointer-events: auto; touch-action: none; user-select: none;
   -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-.touch .pad { left: 0; bottom: 0; width: 45%; height: 62%; }
-.touch .view { left: 0; bottom: 62%; width: 24%; height: 30%; }
-.touch .character { right: 0; bottom: 62%; width: 24%; height: 30%; }
-.touch .buttons { right: 0; bottom: 0; width: 45%; height: 62%; }
+.touch .pad { left: 0; bottom: 0; width: 28%; height: 50%; }
+.touch .view { left: 0; bottom: 54%; width: 14%; height: 26%; }
+.touch .character { right: 0; bottom: 54%; width: 14%; height: 26%; }
+.touch .buttons { right: 0; bottom: 0; width: 28%; height: 50%; }
 @media (orientation: portrait) {
-  .touch .pad { width: 50%; height: 25%; }
-  .touch .view, .touch .character { bottom: 25%; width: 50%; height: 8%; }
-  .touch .buttons { width: 50%; height: 25%; }
+  .touch .pad { width: 38%; height: 21%; }
+  .touch .view, .touch .character { bottom: 23%; width: 25%; height: 8%; }
+  .touch .buttons { width: 38%; height: 21%; }
 }
 `;
 
@@ -34,7 +35,7 @@ interface Touch {
   first?: Action;
 }
 
-/** Large invisible areas to touch on a phone or a tablet: a pad on the left, and the buttons B and A on the right. */
+/** Invisible areas to touch on a phone or a tablet: a pad on the left, and the buttons B and A on the right. */
 export class TouchControls {
   /** Whether the device is used with the fingers. */
   readonly isAvailable = window.matchMedia('(pointer: coarse)').matches;
