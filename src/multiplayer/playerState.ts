@@ -38,6 +38,8 @@ export interface PlayerState {
   character: Character;
   /** Whether the cape is blue instead of red. */
   isBlue: boolean;
+  /** How many electric orbs the player has cast. An older version of the game does not send this. */
+  shocks?: number;
 }
 
 /** Checks a message from another browser, which could contain anything. */
@@ -64,6 +66,7 @@ export function parsePlayerState(message: unknown): PlayerState | undefined {
     typeof state.isDashing === 'boolean' &&
     typeof state.facesRight === 'boolean' &&
     typeof state.isBlue === 'boolean' &&
+    (state.shocks === undefined || isBetween(state.shocks, 0, Number.MAX_SAFE_INTEGER)) &&
     CHARACTERS.some((character) => character === state.character) &&
     typeof animation === 'string' &&
     Object.hasOwn(ANIMATION_FRAMES, animation) &&

@@ -98,6 +98,8 @@ import {
   SPECK_COLORS,
   mixColors,
   toCss,
+  DASH_COLOR,
+  ORB_COLORS,
 } from './palette';
 import { Fire, drawLogs } from './bonfire';
 import { MoundOutline } from './moundOutline';
@@ -106,11 +108,12 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
-import { Friend, createBlueTexture, createDashCover, outlineTextureKey, playerTextureKey } from './friend';
+import { Friend, createBlueTexture, createCover, fadeCover, outlineTextureKey, playerTextureKey } from './friend';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { loadCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
+import { ShockOrb } from './shockOrb';
 import { Fireflies } from './fireflies';
 import { GroundDirt, type PathArea } from './groundDirt';
 import { Snow, type SnowView } from './snow';
@@ -134,8 +137,10 @@ const DASH_SPEED = 380;
 const DASH_TIME = 170;
 /** Time from the start of a dash until the next dash, in milliseconds. A color on the player fades meanwhile. */
 const DASH_COOLDOWN = 3000;
-/** Volume of the dash of the friend, compared to the player's own dash. */
-const FRIEND_DASH_VOLUME = 0.5;
+/** Time from one electric orb until the next one, in milliseconds. Another color fades meanwhile. */
+const ORB_COOLDOWN = 3000;
+/** Volume of the sounds of the friend, compared to the player's own sounds. */
+const FRIEND_VOLUME = 0.5;
 /** Two taps in the same direction within this time start a dash (milliseconds). */
 const DOUBLE_TAP_TIME = 250;
 const JUMP_SPEED = 330;
@@ -175,6 +180,10 @@ const PLAYER_ANIMATIONS = [
 ];
 /** How long the player stands still before the player sits down, in seconds. */
 const SIT_DOWN_TIME = 15;
+/** How long a creature that touches the electric orb stands still and flashes, in milliseconds. */
+const SHOCK_TIME = 700;
+/** Time between two changes of the color of a shocked creature, in milliseconds. */
+const SHOCK_FLASH_TIME = 70;
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -340,6 +349,7 @@ const HINTS = {
     'Shift: sprint',
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, up to twice more in the air',
+    'E: electric orb',
     'Q: change view, C: change character',
   ],
   gamepad: [
@@ -347,6 +357,7 @@ const HINTS = {
     'X or a trigger: sprint',
     'B: dash',
     'A: jump, up to twice more in the air',
+    'Shoulder buttons: electric orb',
     'Y: change view, small left button: change character',
   ],
   touch: [
@@ -354,6 +365,7 @@ const HINTS = {
     'Above that: change view, on the right: change character',
     'Bottom right, inner half: run',
     'Bottom right, outer half: jump, up to 3 times',
+    'Top right corner, held upright the middle: electric orb',
   ],
 };
 /** Drawing order. Scenery and the player are sorted by where they stand on the map. */
@@ -449,6 +461,8 @@ interface CreaturePiece extends CreaturePlacement {
   /** Decides about the way around, the same for all players. */
   seed: string;
   route?: CreatureRoute;
+  /** When the electric shock of the creature ends, on the clock of the game. */
+  shockEnd?: number;
 }
 
 /** The parts of the game that belong to one item on a debug map. */
@@ -475,6 +489,7 @@ export class MainScene extends Phaser.Scene {
   /** Stands in for the player sprite while the player is above the top-down floor. */
   private raisedPlayer!: Phaser.GameObjects.Image;
   private dashCover!: Phaser.GameObjects.Image;
+  private orbCover!: Phaser.GameObjects.Image;
   /** Height of the feet above the top-down floor, in side-view pixels. */
   private height = 0;
   private climbSpeed = 0;
@@ -538,6 +553,15 @@ export class MainScene extends Phaser.Scene {
   /** Who this player plays. */
   private character: Character = 'boy';
   private friendMotion = new FriendMotion();
+  private orb!: ShockOrb;
+  private friendOrb!: ShockOrb;
+  /** How many orbs this player has cast. */
+  private shocks = 0;
+  /** The same for the friend, as far as this game has shown the orbs. */
+  private friendShocks?: number;
+  /** When the player can cast the next orb, and the same for the friend. */
+  private orbReady = -Infinity;
+  private friendOrbReady = -Infinity;
   private connectionStatus: ConnectionStatus = 'connecting';
   /** How well the friend is visible in the side view, from 0 to 1. */
   private friendSideAlpha = 0;
@@ -604,6 +628,7 @@ export class MainScene extends Phaser.Scene {
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
 
     this.load.audio('dash', 'assets/Sounds/dash.mp3');
+    this.load.audio('orb', 'assets/Sounds/orb.mp3');
 
     for (const { key } of PLAYER_ANIMATIONS) {
       if (key !== 'sit') {
@@ -738,9 +763,11 @@ export class MainScene extends Phaser.Scene {
     this.gamepad = new GamepadKeys(keyboard);
     this.touch = new TouchControls();
     this.events.once('shutdown', () => this.touch.destroy());
-    const { jump, changeView, changeCharacter } = this.gamepad.keys;
+    const { jump, shock, changeView, changeCharacter } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
+    shock.on('down', () => this.castOrb());
+    keyboard.addKey('E').on('down', () => this.castOrb());
     changeView.on('down', () => this.changeView());
     keyboard.addKey('Q').on('down', () => this.changeView());
     changeCharacter.on('down', () => this.changeCharacter());
@@ -797,7 +824,7 @@ export class MainScene extends Phaser.Scene {
       this.dash = direction;
       this.dashEnd = time + DASH_TIME;
       this.dashReady = time + DASH_COOLDOWN;
-      this.playDashSound(1);
+      this.playSound('dash', 1);
       this.canAirDash = onGround;
       this.lastTap = { time: -Infinity };
     };
@@ -824,16 +851,16 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private playDashSound(volume: number): void {
+  private playSound(key: 'dash' | 'orb', volume: number): void {
     // Before the first key press or touch, a browser keeps sounds back and would play them later.
     if (!this.sound.locked) {
-      this.sound.play('dash', { volume });
+      this.sound.play(key, { volume });
     }
   }
 
-  /** How much of the time until the next dash is left, from 1 right after the start of a dash to 0. */
-  private dashWait(ready: number): number {
-    return Phaser.Math.Clamp((ready - this.time.now) / DASH_COOLDOWN, 0, 1);
+  /** How much of a cooldown is left, from 1 at the start to 0 at the end. */
+  private cooldownLeft(ready: number, cooldown: number): number {
+    return Phaser.Math.Clamp((ready - this.time.now) / cooldown, 0, 1);
   }
 
   private stopDash(): void {
@@ -2708,6 +2735,10 @@ export class MainScene extends Phaser.Scene {
     const time = Date.now() / 1000;
     for (const piece of this.creatures) {
       const { creature, image, x, floorY, route } = piece;
+      if (this.showShock(piece)) {
+        this.showCreature(piece);
+        continue;
+      }
       if (!route) {
         continue;
       }
@@ -2728,6 +2759,39 @@ export class MainScene extends Phaser.Scene {
       image.setOrigin(image.flipX ? 1 - origin : origin, 1);
       this.showCreature(piece);
     }
+  }
+
+  /**
+   * Lets a creature that touches an electric orb stand still and flash. Returns whether the creature
+   * is shocked. Afterwards, the creature catches up with the way around.
+   */
+  private showShock(piece: CreaturePiece): boolean {
+    const { creature, image, band } = piece;
+    const { now } = this.time;
+    const { width, height } = findCreature(creature);
+    const area = {
+      left: image.x - width / 2,
+      right: image.x + width / 2,
+      top: image.y - height,
+      bottom: image.y,
+    };
+    const isInReach = image.visible && (band === 'inside' || this.tilt === 1);
+    if (isInReach && [this.orb, this.friendOrb].some((orb) => orb.touches(area))) {
+      piece.shockEnd = now + SHOCK_TIME;
+    }
+    if (piece.shockEnd === undefined) {
+      return false;
+    }
+    const left = piece.shockEnd - now;
+    if (left <= 0) {
+      piece.shockEnd = undefined;
+      image.clearTint().setTintMode(Phaser.TintModes.MULTIPLY).anims.resume();
+      return false;
+    }
+    const isLit = Math.floor(left / SHOCK_FLASH_TIME) % 2 === 0;
+    const color = isLit ? ORB_COLORS.spark : ORB_COLORS.edge;
+    image.setTint(Phaser.Display.Color.GetColor(...color)).setTintMode(Phaser.TintModes.FILL).anims.pause();
+    return true;
   }
 
   /** Places the picture and the shadow of a creature for the current camera tilt. */
@@ -2910,7 +2974,10 @@ export class MainScene extends Phaser.Scene {
       .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
       .setOrigin(0.5, 1)
       .setVisible(false);
-    this.dashCover = createDashCover(this);
+    this.dashCover = createCover(this, DASH_COLOR);
+    this.orbCover = createCover(this, ORB_COLORS.edge);
+    this.orb = new ShockOrb(this);
+    this.friendOrb = new ShockOrb(this);
     this.stopJump();
     this.setLook(loadCharacter(), false);
     // Runs after the physics step, so the outline never lags behind the player.
@@ -2973,16 +3040,36 @@ export class MainScene extends Phaser.Scene {
       .setFlipX(player.flipX)
       .setScale(scale)
       .setDepth(player.depth - 0.0001);
-    const dashWait = this.dashWait(this.dashReady);
-    this.dashCover
-      .setVisible(dashWait > 0)
-      .setTexture(player.texture.key, player.frame.name)
-      .setPosition(player.x, feetY)
-      .setFlipX(player.flipX)
-      .setScale(scale)
-      .setAlpha(dashWait * player.alpha)
-      .setDepth(player.depth + 0.00005);
+    for (const [cover, wait] of [
+      [this.dashCover, this.cooldownLeft(this.dashReady, DASH_COOLDOWN)],
+      [this.orbCover, this.cooldownLeft(this.orbReady, ORB_COOLDOWN)],
+    ] as const) {
+      cover
+        .setTexture(player.texture.key, player.frame.name)
+        .setPosition(player.x, feetY)
+        .setFlipX(player.flipX)
+        .setScale(scale);
+      fadeCover(cover, wait, player.alpha, player.depth);
+    }
+    this.orb.follow(
+      player.x,
+      feetY - (PLAYER_BODY.height / 2) * scale,
+      scale,
+      1,
+      player.depth + 0.0001,
+    );
     this.updatePlayerShadow();
+  }
+
+  /** Surrounds the player with an electric orb for a moment, in both views. */
+  private castOrb(): void {
+    const canCast = this.view !== 'changing' && this.view !== 'falling' && this.time.now >= this.orbReady;
+    if (canCast && this.orb.cast()) {
+      this.orbReady = this.time.now + ORB_COOLDOWN;
+      this.playSound('orb', 1);
+      this.shocks++;
+      this.stillTime = 0;
+    }
   }
 
   /** Keeps the player's shadow on the floor, mound or platform below the player. */
@@ -3388,6 +3475,7 @@ export class MainScene extends Phaser.Scene {
       isCoveredFromSouth: this.isHiddenInLane(player.x, this.mapFeetY, 'south'),
       isCoveredFromNorth: this.isHiddenInLane(player.x, this.mapFeetY, 'north'),
       isDashing: this.dash !== undefined,
+      shocks: this.shocks,
     };
     if (this.view === 'side') {
       const height = this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y;
@@ -3445,6 +3533,9 @@ export class MainScene extends Phaser.Scene {
     const state = this.friendMotion.at(performance.now());
     if (!state) {
       this.friend.hide();
+      this.friendOrb.follow(0, 0, 1, 0, 0);
+      this.friendShocks = undefined;
+      this.friendOrbReady = -Infinity;
       this.friendDashReady = -Infinity;
       this.friendWasDashing = false;
       this.friendLedge = undefined;
@@ -3554,10 +3645,22 @@ export class MainScene extends Phaser.Scene {
     this.friendLastPlace = { x, feetY };
     const y = Phaser.Math.Linear(sideY, topDownY, tilt);
     const scale = Phaser.Math.Linear(sideScale, topDownScale, tilt);
+    const isOnScreen = alpha > 0.5 && this.cameras.main.worldView.contains(x, y);
+    // The orbs from before the connection do not count.
+    const { shocks = 0 } = state;
+    if (shocks !== (this.friendShocks ?? shocks)) {
+      this.friendOrb.cast();
+      this.friendOrbReady = this.time.now + ORB_COOLDOWN;
+      if (isOnScreen) {
+        this.playSound('orb', FRIEND_VOLUME);
+      }
+    }
+    this.friendShocks = shocks;
+    this.friendOrb.follow(x, y - (PLAYER_BODY.height / 2) * scale, scale, alpha, depth + 0.0001);
     if (state.isDashing && !this.friendWasDashing) {
       this.friendDashReady = this.time.now + DASH_COOLDOWN;
-      if (alpha > 0.5 && this.cameras.main.worldView.contains(x, y)) {
-        this.playDashSound(FRIEND_DASH_VOLUME);
+      if (isOnScreen) {
+        this.playSound('dash', FRIEND_VOLUME);
       }
     }
     this.friendWasDashing = state.isDashing;
@@ -3569,7 +3672,8 @@ export class MainScene extends Phaser.Scene {
       depth,
       outlineAlpha: alpha * tilt,
       isBlue: !this.isBlue,
-      dashWait: this.dashWait(this.friendDashReady),
+      dashWait: this.cooldownLeft(this.friendDashReady, DASH_COOLDOWN),
+      orbWait: this.cooldownLeft(this.friendOrbReady, ORB_COOLDOWN),
     });
     const isOverPit = !ledge && this.pits.some((pit) => this.isInsidePit(pit, x, feetY - 2));
     this.friend.shadow

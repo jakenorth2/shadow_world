@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
 
-const ACTIONS = ['up', 'down', 'left', 'right', 'jump', 'dash', 'sprint', 'changeView', 'changeCharacter'] as const;
+const ACTIONS = ['up', 'down', 'left', 'right', 'jump', 'dash', 'sprint', 'shock', 'changeView', 'changeCharacter'] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Button numbers of the standard gamepad layout, which the Backbone and most others use. */
@@ -15,6 +15,8 @@ const BUTTONS: Record<Action, readonly number[]> = {
   dash: [1],
   /** X or the square, and both triggers. */
   sprint: [2, 6, 7],
+  /** Both shoulder buttons, above the triggers. */
+  shock: [4, 5],
   /** Y, or the triangle. */
   changeView: [3],
   /** The small button on the left of the middle: View, Share or Options. */

@@ -122,6 +122,13 @@ export const SNOW_COLOR: Color = [0xf2, 0xfa, 0xff];
 /** The fireflies in the swamp. */
 export const FIREFLY_COLOR: Color = [0xf4, 0xff, 0x9a];
 
+/** The electric orb around a player, the same in every world. */
+export const ORB_COLORS: { inside: Color; edge: Color; spark: Color } = {
+  inside: [0x0a, 0x7c, 0xff],
+  edge: [0x4c, 0xc2, 0xff],
+  spark: [0xd8, 0xf6, 0xff],
+};
+
 /** Covers a player who has dashed, and fades until the player can dash again. */
 export const DASH_COLOR: Color = [0xff, 0x4a, 0x1c];
 

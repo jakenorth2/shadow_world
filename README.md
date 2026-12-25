@@ -68,11 +68,12 @@ cemetery. Neither of them hurts the player.
 | Jump, and up to twice more in the air | Space, in the side view also up | Bottom right, outer half | A (cross) |
 | Dash | Tap a direction twice | Tap a direction twice | B (circle), or tap a direction twice |
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
+| Electric orb, which shocks creatures | E | Top right corner. Held upright: the middle, below the game | A shoulder button |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
 | Play the other character | C | Right side, above the jumping area | View (Share, or the small button on the left) |
 
 After a dash, an orange-red color covers the player and fades for 3 seconds. The next dash is possible when
-the color is gone.
+the color is gone. The electric orb has the same cooldown, with a blue color.
 
 The browser remembers the character.
 

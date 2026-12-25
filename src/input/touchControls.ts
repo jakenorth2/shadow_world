@@ -18,10 +18,12 @@ const STYLE = `
 .touch .pad { left: 0; bottom: 0; width: 28%; height: 50%; }
 .touch .view { left: 0; bottom: 54%; width: 14%; height: 26%; }
 .touch .character { right: 0; bottom: 54%; width: 14%; height: 26%; }
+.touch .shock { right: 0; bottom: 80%; width: 14%; height: 20%; }
 .touch .buttons { right: 0; bottom: 0; width: 28%; height: 50%; }
 @media (orientation: portrait) {
   .touch .pad { width: 38%; height: 21%; }
   .touch .view, .touch .character { bottom: 23%; width: 25%; height: 8%; }
+  .touch .shock { right: 30%; bottom: 23%; width: 40%; height: 8%; }
   .touch .buttons { width: 38%; height: 21%; }
 }
 `;
@@ -64,6 +66,10 @@ export class TouchControls {
     characterButton.className = 'character';
     this.follow(characterButton, () => ['changeCharacter']);
 
+    const shockButton = document.createElement('div');
+    shockButton.className = 'shock';
+    this.follow(shockButton, () => ['shock']);
+
     // As on the NES controller, B is on the left and A is on the right.
     const buttons = document.createElement('div');
     buttons.className = 'buttons';
@@ -74,7 +80,7 @@ export class TouchControls {
       return first && first !== under ? [first, under] : [under];
     });
 
-    this.root.append(this.pad, viewButton, characterButton, buttons);
+    this.root.append(this.pad, viewButton, characterButton, shockButton, buttons);
     document.head.append(this.style);
     document.body.append(this.root);
     window.addEventListener('blur', this.releaseAll);
