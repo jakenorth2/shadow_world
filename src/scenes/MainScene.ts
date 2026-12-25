@@ -177,7 +177,7 @@ const PLAYER_ANIMATIONS = [
   { key: 'idle', frameRate: 3 },
   { key: 'walk', frameRate: 12 },
   { key: 'jump', frameRate: 1 },
-  // Much slower than the breathing of the standing player. The game draws these pictures of the boy.
+  // Much slower than the breathing of the standing player. The game draws these pictures of Mack.
   { key: 'sit', frameRate: 1.25 },
 ];
 /** How long the player stands still before the player sits down, in seconds. */
@@ -571,7 +571,7 @@ export class MainScene extends Phaser.Scene {
   /** Whether this player has the blue cape. The friend always has the other color. */
   private isBlue = false;
   /** Who this player plays. */
-  private character: Character = 'boy';
+  private character: Character = 'mack';
   private friendMotion = new FriendMotion();
   private orb!: ShockOrb;
   private friendOrb!: ShockOrb;
@@ -657,8 +657,8 @@ export class MainScene extends Phaser.Scene {
 
     for (const { key } of PLAYER_ANIMATIONS) {
       if (key !== 'sit') {
-        const path = `assets/Player/Sprite Sheet/player_${key}.png`;
-        this.load.spritesheet(playerTextureKey('boy', key, false), path, PLAYER_FRAME);
+        const path = `assets/Mack/Sprite Sheet/mack_${key}.png`;
+        this.load.spritesheet(playerTextureKey('mack', key, false), path, PLAYER_FRAME);
       }
       const path = `assets/Girl/girl_${key}.png`;
       this.load.spritesheet(playerTextureKey('girl', key, false), path, PLAYER_FRAME);
@@ -704,8 +704,8 @@ export class MainScene extends Phaser.Scene {
     seedRandom(`${seed}/creatures`);
     this.createInhabitants();
     this.createNote();
-    // On a shared map, the first player starts as the boy. The second player gets the other character.
-    this.character = isSharedMap(seed) ? 'boy' : loadCharacter();
+    // On a shared map, the first player starts as Mack. The second player gets the other character.
+    this.character = isSharedMap(seed) ? 'mack' : loadCharacter();
     this.hasMetFriend = false;
     this.createWanderer();
     this.createDebugLayer();
@@ -3105,7 +3105,7 @@ export class MainScene extends Phaser.Scene {
 
   private createPlayer(): void {
     if (!this.anims.exists('idle')) {
-      createSittingTexture(this, playerTextureKey('boy', 'sit', false), PLAYER_FRAME);
+      createSittingTexture(this, playerTextureKey('mack', 'sit', false), PLAYER_FRAME);
       for (const { key, frameRate } of PLAYER_ANIMATIONS) {
         for (const character of CHARACTERS) {
           this.createOutlineTexture(character, key);
@@ -3113,14 +3113,14 @@ export class MainScene extends Phaser.Scene {
         }
         this.anims.create({
           key,
-          frames: this.anims.generateFrameNumbers(playerTextureKey('boy', key, false)),
+          frames: this.anims.generateFrameNumbers(playerTextureKey('mack', key, false)),
           frameRate,
           repeat: -1,
         });
       }
     }
 
-    this.player = this.physics.add.sprite(0, 0, playerTextureKey('boy', 'idle', false));
+    this.player = this.physics.add.sprite(0, 0, playerTextureKey('mack', 'idle', false));
     this.player.setMaxVelocity(DASH_SPEED, MAX_FALL_SPEED);
     this.player.setCollideWorldBounds(true);
     this.player.setFlipX(true);
@@ -3130,11 +3130,11 @@ export class MainScene extends Phaser.Scene {
     // The outline pictures have one extra row of pixels below the feet.
     const { frameHeight } = PLAYER_FRAME;
     this.outline = this.add
-      .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
+      .image(0, 0, outlineTextureKey('mack', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
     this.playerShadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]).setAlpha(0);
     this.raisedPlayer = this.add
-      .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
+      .image(0, 0, playerTextureKey('mack', 'idle', false), 0)
       .setOrigin(0.5, 1)
       .setVisible(false);
     this.dashCover = createCover(this, DASH_COLOR);

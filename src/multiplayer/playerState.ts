@@ -3,7 +3,7 @@ export const ANIMATION_FRAMES = { idle: 2, walk: 6, jump: 1, sit: 2 } as const;
 export type PlayerAnimation = keyof typeof ANIMATION_FRAMES;
 
 /** Who a player can play. */
-export const CHARACTERS = ['boy', 'girl'] as const;
+export const CHARACTERS = ['mack', 'girl'] as const;
 export type Character = (typeof CHARACTERS)[number];
 
 /**

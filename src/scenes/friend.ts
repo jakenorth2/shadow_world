@@ -45,7 +45,7 @@ export function createBlueTexture(
 /** Creates a flat copy of a player in one color, which covers the player after a dash or an orb. */
 export function createCover(scene: Phaser.Scene, color: Color): Phaser.GameObjects.Image {
   return scene.add
-    .image(0, 0, playerTextureKey('boy', 'idle', false), 0)
+    .image(0, 0, playerTextureKey('mack', 'idle', false), 0)
     .setOrigin(0.5, 1)
     .setTint(Phaser.Display.Color.GetColor(...color))
     .setTintMode(Phaser.TintModes.FILL)
@@ -93,10 +93,10 @@ export class Friend {
 
   constructor(scene: Phaser.Scene, frameHeight: number, shadow: Phaser.GameObjects.Image) {
     this.shadow = shadow;
-    this.body = scene.add.image(0, 0, playerTextureKey('boy', 'idle', true), 0).setOrigin(0.5, 1);
+    this.body = scene.add.image(0, 0, playerTextureKey('mack', 'idle', true), 0).setOrigin(0.5, 1);
     // The outline pictures have one extra row of pixels below the feet.
     this.outline = scene.add
-      .image(0, 0, outlineTextureKey('boy', 'idle'), 0)
+      .image(0, 0, outlineTextureKey('mack', 'idle'), 0)
       .setOrigin(0.5, (frameHeight + 1) / (frameHeight + 2));
     this.dashCover = createCover(scene, DASH_COLOR);
     this.orbCover = createCover(scene, ORB_COLORS.edge);

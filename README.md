@@ -83,7 +83,7 @@ the color is gone. The electric orb has the same cooldown, with a blue color.
 
 In single player, the other character wanders around somewhere on the map, except on the debug maps. The `C`
 key swaps the two. The browser remembers the character. On a map for two players, nobody wanders around: the
-first player starts as the boy and the second player as the girl, and the `C` key only changes the own character.
+first player starts as Mack and the second player as the girl, and the `C` key only changes the own character.
 
 The touch areas are invisible, and are off while a controller is connected.
 
@@ -105,11 +105,14 @@ Source > GitHub Actions.
 
 ## Art credits
 
-The artwork in `public/assets/`, except for the folder `Girl`, was created by Albi Lico
+The artwork in `public/assets/`, except for the folder `Girl` and Mack's portrait, was created by Albi Lico
 ([itch.io store](https://alb-pixel-store.itch.io/), Instagram: `@alb_pixel`). The artwork has its own
 license, which does not allow redistribution of the files. See
 [`public/assets/LICENSE.txt`](public/assets/LICENSE.txt).
 
 The repaired house in `public/assets/House/` is a changed copy of a house by Albi Lico, so the same license applies.
+
+Mack's files in `public/assets/Mack/` had the name `player` in the original artwork. The portrait
+`mack_portrait.png` is a new drawing that Claude made after those pictures.
 
 The girl in `public/assets/Girl/` follows a sketch by Jacob North.

@@ -1,7 +1,12 @@
+import { SPEAKERS, type Speaker } from './speakers';
+
 const STYLE = `
 .message { position: fixed; z-index: 4; box-sizing: border-box; opacity: 0;
   pointer-events: none; font-family: monospace; line-height: 1.25; text-align: center; white-space: pre-line;
   color: #f8efb0; background: rgba(0, 0, 0, 0.75); }
+.message.speech { display: flex; align-items: center; text-align: left; }
+.message img { position: absolute; bottom: 0; image-rendering: pixelated; }
+.message img[hidden] { display: none; }
 `;
 /** Sizes in pixels of the game, which are larger on the screen. */
 const FONT_SIZE = 10;
@@ -11,6 +16,10 @@ const TOP = 6;
 const PADDING = { x: 7, y: 4 };
 /** Least room at the left and right of the message. */
 const MARGIN = 6;
+/** Width and height of a portrait. Half of the portrait is outside the left edge of the message. */
+const PORTRAIT_SIZE = 38;
+/** The message of a speaker is at least this high. The hair of the speaker sticks out above the message. */
+const SPEECH_HEIGHT = 32;
 
 /**
  * A message at the top of the screen. The browser draws the message above the game, because the picture
@@ -18,6 +27,8 @@ const MARGIN = 6;
  */
 export class ScreenMessage {
   private readonly root = document.createElement('div');
+  private readonly text = document.createElement('span');
+  private readonly portrait = document.createElement('img');
   private readonly style = document.createElement('style');
   private timer?: number;
 
@@ -28,6 +39,12 @@ export class ScreenMessage {
     this.style.textContent = STYLE;
     this.root.className = 'message';
     this.root.setAttribute('role', 'status');
+    this.portrait.hidden = true;
+    this.root.append(this.portrait, this.text);
+    // Loads the portraits early, so that a portrait appears together with the words.
+    for (const { portrait } of Object.values(SPEAKERS)) {
+      new Image().src = portrait;
+    }
     document.head.append(this.style);
     document.body.append(this.root);
     window.addEventListener('resize', this.place);
@@ -40,10 +57,23 @@ export class ScreenMessage {
     this.style.remove();
   }
 
-  /** Fades a message in, and out again after a while. A message that is still there just stays longer. */
-  show(text: string, { fadeIn, stay, fadeOut }: { fadeIn: number; stay: number; fadeOut: number }): void {
+  /**
+   * Fades a message in, and out again after a while. A message that is still there just stays longer.
+   * The portrait of a speaker appears at the left edge of the message.
+   */
+  show(
+    text: string,
+    { fadeIn, stay, fadeOut }: { fadeIn: number; stay: number; fadeOut: number },
+    speaker?: Speaker,
+  ): void {
     window.clearTimeout(this.timer);
-    this.root.textContent = text;
+    this.text.textContent = text;
+    this.root.classList.toggle('speech', speaker !== undefined);
+    this.portrait.hidden = !speaker;
+    if (speaker) {
+      this.portrait.src = SPEAKERS[speaker].portrait;
+      this.portrait.alt = SPEAKERS[speaker].name;
+    }
     this.place();
     this.fade(1, fadeIn);
     this.timer = window.setTimeout(() => this.fade(0, fadeOut), fadeIn + stay);
@@ -67,15 +97,23 @@ export class ScreenMessage {
     const pixel = area.width / this.gameWidth;
     // Whole pixels of the screen keep the letters sharp.
     const size = (value: number) => `${Math.round(value * pixel)}px`;
+    // The part of the portrait on each side of the left edge.
+    const half = this.portrait.hidden ? 0 : PORTRAIT_SIZE / 2;
     Object.assign(this.root.style, {
       left: '0',
       top: `${Math.round(Math.max(area.top, 0) + TOP * pixel)}px`,
       width: 'max-content',
-      maxWidth: `${Math.round(right - left - 2 * MARGIN * pixel)}px`,
-      padding: `${size(PADDING.y)} ${size(PADDING.x)}`,
+      maxWidth: `${Math.round(right - left - (2 * MARGIN + half) * pixel)}px`,
+      minHeight: half ? size(SPEECH_HEIGHT) : '0',
+      padding: `${size(PADDING.y)} ${size(PADDING.x)} ${size(PADDING.y)} ${size(PADDING.x + half)}`,
       fontSize: size(FONT_SIZE),
-      filter: `blur(${(BLUR * pixel).toFixed(2)}px)`,
     });
-    this.root.style.left = `${Math.round((left + right - this.root.offsetWidth) / 2)}px`;
+    this.text.style.filter = `blur(${(BLUR * pixel).toFixed(2)}px)`;
+    Object.assign(this.portrait.style, {
+      left: size(-half),
+      width: size(PORTRAIT_SIZE),
+      height: size(PORTRAIT_SIZE),
+    });
+    this.root.style.left = `${Math.round((left + right + half * pixel - this.root.offsetWidth) / 2)}px`;
   };
 }
