@@ -214,19 +214,26 @@ export const FENCE_SPACING: Partial<Record<SceneryName, number>> = {
 export const ARCH_TOP = { x: 16, width: 26, depth: 8, bottom: 44, top: 59 };
 
 /**
- * Winding shadows of trunks and branches that hang over the ground beside the base, in pixels. Each
- * branch is a row of points `[x, y, thickness]` that a smooth curve runs through. `x` is measured from
- * the left edge of the piece, and `y` from the front of the piece, where below 0 is farther back.
+ * Shadows of trunks and branches that hang over the ground beside the base, in pixels. Each branch is
+ * a row of points `[x, y, thickness]` with straight pieces and sharp elbows in between, like the
+ * branches in the artwork. `x` is measured from the left edge of the piece, and `y` from the front of
+ * the piece, where below 0 is farther back.
  */
 export const SCENERY_BRANCH_SHADOWS: Partial<Record<SceneryName, [number, number, number][][]>> = {
   crookedTree: [
-    // The leaning trunk, which bends a little and runs out into a tip.
-    [[92, -4, 16], [72, -4, 15], [54, -2, 11], [36, -5, 4], [18, -3, 2], [-3, -7, 1]],
-    // A branch towards the front, and its twig.
-    [[62, 0, 7], [48, 6, 5.5], [32, 7, 4.5], [12, 13, 2]],
-    [[35, 7, 3.5], [22, 5, 3], [7, 6, 1.5]],
-    // Branches towards the back.
-    [[56, -4, 7], [44, -12, 5], [28, -13, 2], [10, -20, 1]],
-    [[74, -5, 7], [64, -13, 2], [52, -19, 1]],
+    // The leaning trunk, which runs out into a crooked branch, and its twigs.
+    [[92, -4, 15], [70, -4, 14], [57, -3, 9], [45, -5, 6], [32, -4, 4], [25, -8, 3], [10, -9, 2]],
+    [[10, -8.5, 1], [4, -5.5, 1], [-5, -4.5, 1]],
+    [[14, -8.5, 1], [8, -12.5, 1], [1, -13.5, 1]],
+    [[33, -4, 2], [22, -1, 1], [13, -0.5, 1], [8, 2.5, 1]],
+    // A branch towards the front, and its twigs.
+    [[64, 0, 6], [52, 6, 4], [43, 7, 3], [34, 11, 2], [17, 12.5, 1], [11, 15.5, 1]],
+    [[33, 11.5, 1], [28, 15.5, 1], [20, 16.5, 1]],
+    [[43, 6.5, 2], [35, 4.5, 1], [24, 5.5, 1]],
+    // Branches towards the back, and their twigs.
+    [[58, -4, 6], [49, -12, 3], [38, -13, 2], [31, -18, 1], [17, -19.5, 1]],
+    [[38, -12.5, 1], [27, -11.5, 1], [21, -14.5, 1]],
+    [[76, -6, 6], [70, -14, 3], [60, -19, 1], [49, -20.5, 1]],
+    [[64, -17.5, 1], [61, -22.5, 1], [55, -24.5, 1]],
   ],
 };

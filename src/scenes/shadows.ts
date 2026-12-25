@@ -14,7 +14,7 @@ export interface ShadowOval {
   height: number;
 }
 
-/** A point of a winding branch in a shadow, in pixels. A smooth curve runs through all points. */
+/** A point of a branch in a shadow, in pixels. Straight pieces connect the points. */
 export interface BranchPoint {
   x: number;
   y: number;
@@ -54,14 +54,14 @@ export function drawShadow(context: CanvasRenderingContext2D, ovals: ShadowOval[
   }
 }
 
-/** Adds the shadows of winding branches to a picture with a shadow. */
+/** Adds the shadows of branches to a picture with a shadow. */
 export function drawBranchShadows(
   context: CanvasRenderingContext2D,
   branches: BranchPoint[][],
 ): void {
   const { width, height } = context.canvas;
   const image = context.getImageData(0, 0, width, height);
-  for (const { x, y, thickness } of branches.flatMap(followCurve)) {
+  for (const { x, y, thickness } of branches.flatMap(followPieces)) {
     const radius = thickness / 2;
     for (let row = Math.floor(y - radius); row <= y + radius; row++) {
       for (let column = Math.floor(x - radius); column <= x + radius; column++) {
@@ -78,27 +78,18 @@ export function drawBranchShadows(
   context.putImageData(image, 0, 0);
 }
 
-/** Creates closely spaced points on a smooth curve (Catmull-Rom) through the given points. */
-function followCurve(points: BranchPoint[]): BranchPoint[] {
-  const curve: BranchPoint[] = [];
-  for (let index = 0; index < points.length - 1; index++) {
+/** Creates closely spaced points on the straight pieces between the given points. */
+function followPieces(points: BranchPoint[]): BranchPoint[] {
+  return points.slice(1).flatMap((to, index) => {
     const from = points[index];
-    const to = points[index + 1];
-    const before = points[index - 1] ?? from;
-    const after = points[index + 2] ?? to;
     const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) * 2);
-    for (let step = 0; step <= steps; step++) {
+    return Array.from({ length: steps + 1 }, (_, step) => {
       const share = step / steps;
-      const bend = (a: number, b: number, c: number, d: number) =>
-        b +
-        (share / 2) *
-          (c - a + share * (2 * a - 5 * b + 4 * c - d + share * (3 * (b - c) + d - a)));
-      curve.push({
-        x: bend(before.x, from.x, to.x, after.x),
-        y: bend(before.y, from.y, to.y, after.y),
+      return {
+        x: from.x + (to.x - from.x) * share,
+        y: from.y + (to.y - from.y) * share,
         thickness: from.thickness + (to.thickness - from.thickness) * share,
-      });
-    }
-  }
-  return curve;
+      };
+    });
+  });
 }
