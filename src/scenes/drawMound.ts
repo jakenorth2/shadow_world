@@ -2,7 +2,6 @@ import { createRandom, random } from '../levels/random';
 import { BoardMark } from './createBoards';
 import { DIRT_BRIGHTNESS } from './dirtTexture';
 import {
-  BRIGHT_COLOR,
   BRIGHT_GRASS_COLOR,
   DIRT_COLOR,
   FRINGE_COLOR,
@@ -568,7 +567,7 @@ export function drawPlatform(
     backAt: (x) => -reachAt(x),
     breaks: shape.outlineBreaks,
   });
-  paintParts(context, parts, width, height, tilt, BRIGHT_COLOR, undefined, trimOutline);
+  paintParts(context, parts, width, height, tilt, FRINGE_COLOR, undefined, trimOutline);
 }
 
 /** Paints the dirt and the grass brighter, and the outline stronger, the more the camera tilts. */

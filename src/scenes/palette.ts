@@ -23,9 +23,10 @@ export const DIRT_SPECK_COLORS: { light: Color; dark: Color } = {
 };
 /** The bottom of the pits, which is darker than the ground. */
 export const PIT_COLOR: Color = pick<Color>([0x18, 0x0b, 0x07], [0x06, 0x0a, 0x16], [0x05, 0x0e, 0x08]);
-/** Outlines and the rim of the pits: the orange or the light blue of the side view's sky. */
-export const BRIGHT_COLOR: Color = pick<Color>([0xda, 0x8b, 0x3d], [0x7e, 0xc8, 0xec], [0xa6, 0xcc, 0x34]);
-/** The fringe of grass around the top of the raised ground: the next darker color of that sky. */
+/**
+ * The bright edges in the view from above: the fringe of grass around the raised ground, the outline of
+ * the platforms, and the rim of the pits, also in the side view. A darker color of the side view's sky.
+ */
 export const FRINGE_COLOR: Color = pick<Color>([0xb8, 0x5f, 0x30], [0x4c, 0x88, 0xc0], [0x6c, 0x94, 0x2a]);
 
 /** The rare bright grass, and the bright specks on the trees and the raised ground from above. */

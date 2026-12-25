@@ -81,9 +81,9 @@ import {
 } from './drawMound';
 import {
   BACKGROUND_COLORS,
-  BRIGHT_COLOR,
   BRIGHT_GRASS_COLOR,
   DIRT_COLOR,
+  FRINGE_COLOR,
   GROUND_COLOR,
   GROUND_PATTERN_COLOR,
   HINT_COLOR,
@@ -2156,7 +2156,7 @@ export class MainScene extends Phaser.Scene {
       const context = texture.getContext();
       for (let y = 0; y < height; y++) {
         const depth = Math.min(1, y / (height * PIT_WALL_SHARE));
-        context.fillStyle = toCss(mixColors(BRIGHT_COLOR, PIT_COLOR, depth));
+        context.fillStyle = toCss(mixColors(FRINGE_COLOR, PIT_COLOR, depth));
         context.fillRect(0, y, 1, 1);
       }
       texture.refresh();

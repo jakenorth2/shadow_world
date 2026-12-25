@@ -1,6 +1,6 @@
 import { createRandom } from '../levels/random';
 import { createOrganicEdge, type EdgeStyle } from './organicEdge';
-import { BRIGHT_COLOR, PIT_COLOR, mixColors, toCss } from './palette';
+import { FRINGE_COLOR, PIT_COLOR, mixColors, toCss } from './palette';
 
 /** Room around the oval in the picture of a pit, for the uneven edge and the cracks, in pixels. */
 const ROOM = { x: 46, y: 28 };
@@ -95,7 +95,7 @@ export class PitShape {
         }
         // The far wall is visible from above, and gets darker from the rim down.
         const depth = Math.min(1, Math.max(0, (y - rims[x]) / (this.holeHeight * WALL_SHARE)));
-        context.fillStyle = toCss(mark === CRACK ? CRACK_COLOR : mixColors(BRIGHT_COLOR, PIT_COLOR, depth));
+        context.fillStyle = toCss(mark === CRACK ? CRACK_COLOR : mixColors(FRINGE_COLOR, PIT_COLOR, depth));
         context.fillRect(x, y, 1, 1);
       }
     }
