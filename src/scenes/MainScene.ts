@@ -964,10 +964,6 @@ export class MainScene extends Phaser.Scene {
     } else if (!this.jumpKeys.some((key) => key.isDown) && body.velocity.y < -SHORT_JUMP_SPEED) {
       this.player.setVelocityY(-SHORT_JUMP_SPEED);
     }
-    if (body.y <= this.bandTop && body.velocity.y < 0) {
-      // A triple jump would leave the window, so the head stops at the top edge.
-      this.player.setVelocityY(0);
-    }
 
     if (!onGround || body.velocity.y < 0 || this.dash) {
       this.stillTime = 0;
@@ -1378,7 +1374,7 @@ export class MainScene extends Phaser.Scene {
     this.player.body.setSize(shape.width, shape.height, false);
     this.player.body.setOffset(shape.x, shape.y);
     if (isSide) {
-      // The player can fall into pits, so the bottom edge is open.
+      // The player can fall into pits and jump out of the window, so the bottom and the top are open.
       this.physics.world.setBounds(0, this.bandTop, LEVEL_PIXEL_WIDTH, LEVEL_PIXEL_HEIGHT);
     } else {
       // Stop the feet early enough at the top of the map to keep the head on the screen.
