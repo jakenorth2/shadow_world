@@ -40,7 +40,7 @@ import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { placeCampTent } from '../levels/campTent';
 import { placeCemeteries } from '../levels/cemeteries';
 import { INHABITANTS, placeInhabitant } from '../levels/inhabitants';
-import { placeNeighborhoods } from '../levels/neighborhoods';
+import { placeNeighborhoods, repairHouses } from '../levels/neighborhoods';
 import { placePathArches, placePathFences } from '../levels/pathScenery';
 import { createRandom, random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { FIXED_SCENERY, WORLD } from '../levels/worlds';
@@ -320,6 +320,7 @@ const OTHER_LANE_LOOKS = [
  */
 const HIDING_SCENERY: readonly SceneryName[] = [
   'house',
+  'repairedHouse',
   'arch',
   'tree',
   'bigTree',
@@ -633,6 +634,9 @@ export class MainScene extends Phaser.Scene {
     }
     this.load.image('tileset', 'assets/Tilesets/tileset.png');
     this.load.image('scenery', 'assets/Tilesets/foreground.png');
+    if (WORLD.neighborhoods) {
+      this.load.image('repaired-house', 'assets/House/repaired_house.png');
+    }
 
     this.load.audio('dash', 'assets/Sounds/dash.mp3');
     this.load.audio('orb', 'assets/Sounds/orb.mp3');
@@ -2533,6 +2537,7 @@ export class MainScene extends Phaser.Scene {
     const names = [
       ...FIXED_SCENERY.map(({ frame }) => frame),
       ...(Object.keys(WORLD.sceneryCounts) as SceneryName[]),
+      ...(WORLD.neighborhoods ? (['repairedHouse'] as const) : []),
     ];
     const areas = names.map((name) => SCENERY_FRAMES[name]);
     const width = Math.max(...areas.map((area) => area.x + area.width));
@@ -2540,6 +2545,13 @@ export class MainScene extends Phaser.Scene {
     const texture = this.textures.createCanvas(key, width, height)!;
     const context = texture.getContext();
     context.drawImage(source, -WORLD.sceneryLeft, 0);
+    if (WORLD.neighborhoods) {
+      const house = this.textures.get('repaired-house').getSourceImage() as HTMLImageElement;
+      const { x, y } = SCENERY_FRAMES.repairedHouse;
+      // The windows have colors that no other scenery has, so they shine the same in both views.
+      context.clearRect(x, y, house.width, house.height);
+      context.drawImage(house, x, y);
+    }
     drawLogs(context, SCENERY_FRAMES.bonfire.x, SCENERY_FRAMES.bonfire.y);
     for (const [name, specks] of Object.entries(TREE_SPECKS)) {
       const area = SCENERY_FRAMES[name as SceneryName];
@@ -2598,7 +2610,8 @@ export class MainScene extends Phaser.Scene {
         scatterScenery(MAP_SIZE, TILE, terrain, groups),
         `${this.seed}/flips`,
       );
-      this.scenery = [...placements, ...groups].map((placement) => this.createSceneryPiece(placement));
+      const pieces = [...camp, ...repairHouses(this.sceneryGroups, `${this.seed}/repairs`)];
+      this.scenery = [...placements, ...pieces].map((placement) => this.createSceneryPiece(placement));
       seedRandom(`${this.seed}/fences`);
       for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements, groups)) {
         this.scenery.push(this.createSceneryPiece(placement));

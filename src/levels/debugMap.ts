@@ -82,7 +82,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       crookedTree: 'leaning tree',
     }),
   },
-  { title: 'Buildings', options: sceneryOptions({ house: 'house', arch: 'arch' }) },
+  { title: 'Buildings', options: sceneryOptions({ house: 'house', repairedHouse: 'repaired house', arch: 'arch' }) },
   {
     title: 'Objects',
     options: sceneryOptions({

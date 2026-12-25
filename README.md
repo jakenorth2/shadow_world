@@ -107,4 +107,6 @@ The artwork in `public/assets/`, except for the folder `Girl`, was created by Al
 license, which does not allow redistribution of the files. See
 [`public/assets/LICENSE.txt`](public/assets/LICENSE.txt).
 
+The repaired house in `public/assets/House/` is a changed copy of a house by Albi Lico, so the same license applies.
+
 The girl in `public/assets/Girl/` follows a sketch by Jacob North.

@@ -29,6 +29,21 @@ const START_ATTEMPTS = 300;
 const GROW_ATTEMPTS = 60;
 
 /**
+ * Repairs one of the three or four houses in every neighborhood. Only the picture changes, so everything
+ * keeps its place. Returns all the pieces of the groups.
+ */
+export function repairHouses(groups: SceneryPlacement[][], seed: string): SceneryPlacement[] {
+  const random = createRandom(seed);
+  return groups.flatMap((group) => {
+    const houses = group.filter(({ frame }) => frame === 'house');
+    const repaired = houses[Math.floor(random() * houses.length)];
+    return group.map((piece) =>
+      piece === repaired ? { ...piece, frame: 'repairedHouse' as const } : piece,
+    );
+  });
+}
+
+/**
  * Places the neighborhoods of the map: groups of houses close together, with fences next to the houses
  * and between the houses. Every neighborhood is a list of pieces, which starts with the houses.
  */
