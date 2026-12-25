@@ -52,6 +52,8 @@ const SPILL = { min: 2, max: 20 };
 /** Distance from the edge in which the rare light and dark specks lie, in pixels. */
 const SPECK_BAND = { outside: 7, inside: 11 };
 const SPECK_CHANCE = 0.011;
+/** Shares of these places that get a bright or a dark speck. The rest stay plain. */
+const SPECK_SHARE = { light: 0.12, dark: 0.55 };
 /** Every pixel farther outside than this has no dirt, in pixels. */
 const REACH = 24;
 
@@ -403,7 +405,11 @@ export class GroundDirt {
       }
     }
     for (const { x, y } of specks) {
-      const color = noise.at(x, y, 10) < 0.45 ? light : dark;
+      const kind = noise.at(x, y, 10);
+      if (kind >= SPECK_SHARE.light && kind < 1 - SPECK_SHARE.dark) {
+        continue;
+      }
+      const color = kind < SPECK_SHARE.light ? light : dark;
       const shape = noise.at(x, y, 11);
       pixels[y * size + x] = color;
       if (shape > 0.45 && x + 1 < size) {
