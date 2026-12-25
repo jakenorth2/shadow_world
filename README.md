@@ -105,7 +105,7 @@ Source > GitHub Actions.
 
 ## Art credits
 
-The artwork in `public/assets/`, except for the folder `Girl` and Mack's portrait, was created by Albi Lico
+The artwork in `public/assets/`, except for the folder `Girl`, was created by Albi Lico
 ([itch.io store](https://alb-pixel-store.itch.io/), Instagram: `@alb_pixel`). The artwork has its own
 license, which does not allow redistribution of the files. See
 [`public/assets/LICENSE.txt`](public/assets/LICENSE.txt).
@@ -113,6 +113,6 @@ license, which does not allow redistribution of the files. See
 The repaired house in `public/assets/House/` is a changed copy of a house by Albi Lico, so the same license applies.
 
 Mack's files in `public/assets/Mack/` had the name `player` in the original artwork. The portrait
-`mack_portrait.png` is a new drawing that Claude made after those pictures.
+`mack_portrait.png` is the top of the first picture in `mack_idle.png`, mirrored.
 
 The girl in `public/assets/Girl/` follows a sketch by Jacob North.
