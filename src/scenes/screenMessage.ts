@@ -2,9 +2,9 @@ import { SPEAKERS, type Speaker } from './speakers';
 
 const STYLE = `
 .message { position: fixed; z-index: 4; box-sizing: border-box; opacity: 0;
-  pointer-events: none; font-family: monospace; line-height: 1.25; text-align: center; white-space: pre-line;
+  pointer-events: none; font-family: monospace; line-height: 1.25; text-align: left; white-space: pre-line;
   color: #f8efb0; background: rgba(0, 0, 0, 0.75); }
-.message.speech { display: flex; align-items: center; text-align: left; }
+.message.speech { display: flex; align-items: center; }
 .message img { position: absolute; bottom: 0; image-rendering: pixelated; }
 .message img[hidden] { display: none; }
 `;
@@ -13,9 +13,9 @@ const FONT_SIZE = 10;
 /** A touch of softness, so that the letters fit in with the pixel art. 0 is completely sharp. */
 const BLUR = 0.25;
 const TOP = 6;
-const PADDING = { x: 7, y: 4 };
-/** Least room at the left and right of the message. */
-const MARGIN = 6;
+const PADDING = { x: 14, y: 4 };
+/** Width of every message, compared to the part of the game that is in the window. */
+const WIDTH_SHARE = 0.75;
 /** Size of a portrait, four times as large as the character in the game. Half of it is outside the left edge. */
 const PORTRAIT = { width: 4 * 8, height: 4 * 11 };
 /** The message of a speaker is at least this high. The hair of the speaker sticks out above the message. */
@@ -100,10 +100,9 @@ export class ScreenMessage {
     // The part of the portrait on each side of the left edge.
     const half = this.portrait.hidden ? 0 : PORTRAIT.width / 2;
     Object.assign(this.root.style, {
-      left: '0',
+      left: `${Math.round(left + ((1 - WIDTH_SHARE) / 2) * (right - left))}px`,
       top: `${Math.round(Math.max(area.top, 0) + TOP * pixel)}px`,
-      width: 'max-content',
-      maxWidth: `${Math.round(right - left - (2 * MARGIN + half) * pixel)}px`,
+      width: `${Math.round(WIDTH_SHARE * (right - left))}px`,
       minHeight: half ? size(SPEECH_HEIGHT) : '0',
       padding: `${size(PADDING.y)} ${size(PADDING.x)} ${size(PADDING.y)} ${size(PADDING.x + half)}`,
       fontSize: size(FONT_SIZE),
@@ -114,6 +113,5 @@ export class ScreenMessage {
       width: size(PORTRAIT.width),
       height: size(PORTRAIT.height),
     });
-    this.root.style.left = `${Math.round((left + right + half * pixel - this.root.offsetWidth) / 2)}px`;
   };
 }
