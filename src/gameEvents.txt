@@ -20,9 +20,7 @@
 # Note progression: C2 D2 E2 F2 G2 A2 B2 C3 D3 E3 F3 G3 A3 B3 C4
 on game start:
 timeout 5s
-msg "Hello"
-timeout 3s
-"Goodbye"     
+mack "you're probably wondering how I got here. I was just walking along, and then I fell into a hole."
 
 on player collect first music note:
 note disappears
