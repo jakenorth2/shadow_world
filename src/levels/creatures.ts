@@ -12,6 +12,8 @@ interface Creature {
   /** Size of the body in pixels. The width is also how much ground the creature covers. */
   width: number;
   height: number;
+  /** Size of the shadow on the ground from above, if the shadow is not as large as usual for the body. */
+  shadow?: { width: number; height: number };
   /** Height of the bottom of the frame above the ground, for creatures that fly. */
   hover?: number;
   /** Pixels per second. */
@@ -114,7 +116,7 @@ export const CREATURES = {
   },
   banditArcher: {
     file: 'Enemy 8/enemy_8_idle', frameWidth: 32, frameHeight: 32, frameRate: 3,
-    middle: 16, width: 8, height: 16,
+    middle: 16, width: 8, height: 16, shadow: { width: 13, height: 7 },
     speed: 24,
     walk: { file: 'Enemy 8/enemy_8_walk', frameRate: 8 },
   },

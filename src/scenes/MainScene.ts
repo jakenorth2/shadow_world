@@ -2552,7 +2552,7 @@ export class MainScene extends Phaser.Scene {
 
   private createCreature(placement: CreaturePlacement, seed: string): CreaturePiece {
     const { creature, x, floorY } = placement;
-    const { frameWidth, frameRate, middle, width, walk } = findCreature(creature);
+    const { frameWidth, frameRate, middle, width, walk, shadow: shadowSize } = findCreature(creature);
     const key = `creature-${creature}`;
     if (!this.anims.exists(key)) {
       const frames = this.anims.generateFrameNumbers(key);
@@ -2570,7 +2570,7 @@ export class MainScene extends Phaser.Scene {
     // Two creatures of the same kind do not move in step.
     image.play({ key, startFrame: randomInteger(0, this.anims.get(key)!.frames.length - 1) });
     const shadow = this.createShadow(`shadow-${key}`, [
-      { x: 1, y: 0, width: width + 8, height: CREATURE_DEPTH + 3 },
+      { x: 1, y: 0, ...(shadowSize ?? { width: width + 8, height: CREATURE_DEPTH + 3 }) },
     ]);
     return { ...placement, image, shadow, band: 'inside', home: placement, seed };
   }
