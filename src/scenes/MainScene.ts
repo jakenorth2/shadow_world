@@ -38,7 +38,7 @@ import {
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { placeNeighborhoods } from '../levels/neighborhoods';
-import { placePathArches } from '../levels/pathArches';
+import { placePathArches, placePathFences } from '../levels/pathScenery';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { FIXED_SCENERY, WORLD } from '../levels/worlds';
 import { GamepadKeys } from '../input/gamepadKeys';
@@ -2137,21 +2137,32 @@ export class MainScene extends Phaser.Scene {
       }
       return !isBare;
     });
-    this.createPathArches(dirt);
+    this.createPathScenery(dirt);
   }
 
-  /** Adds a few arches that a narrow path leads through from north to south. */
-  private createPathArches(dirt: GroundDirt): void {
+  /** Adds a few arches over the paths, and a few fences beside the paths. */
+  private createPathScenery(dirt: GroundDirt): void {
     const terrain = [...this.pits, ...this.mounds, ...this.floaters];
-    const arches = placePathArches(
-      dirt.paths,
-      (x, y) => dirt.isBare(x, y),
-      [...terrain.map((feature) => coverArea(feature, TILE)), ...this.scenery.map(coverPicture)],
-      MAP_SIZE,
-      `${this.seed}/path-arches`,
-    ).map((placement) => this.createSceneryPiece(placement));
-    this.scenery.push(...arches);
-    this.bases.push(...arches.flatMap(({ zones }) => zones));
+    const startX = PLAYER_START.x * TILE;
+    const surroundings = {
+      isBare: (x: number, y: number) => dirt.isBare(x, y),
+      occupied: [
+        ...terrain.map((feature) => coverArea(feature, TILE)),
+        ...this.scenery.map(coverPicture),
+        // The place where the player starts.
+        { left: startX, right: startX + TILE, top: this.mapFeetY - TILE, bottom: this.mapFeetY },
+      ],
+      mapSize: MAP_SIZE,
+    };
+    const arches = placePathArches(dirt.paths, { ...surroundings, seed: `${this.seed}/path-arches` });
+    const fences = placePathFences(dirt.paths, {
+      ...surroundings,
+      occupied: [...surroundings.occupied, ...arches.map(coverPicture)],
+      seed: `${this.seed}/path-fences`,
+    });
+    const pieces = [...arches, ...fences].map((placement) => this.createSceneryPiece(placement));
+    this.scenery.push(...pieces);
+    this.bases.push(...pieces.flatMap(({ zones }) => zones));
   }
 
   /** Creates the things that only debug mode shows: bright lines between the lanes, and some facts. */

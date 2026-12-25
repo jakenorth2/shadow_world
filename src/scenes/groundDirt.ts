@@ -1,4 +1,4 @@
-import type { PathPoint } from '../levels/pathArches';
+import type { PathPoint } from '../levels/pathScenery';
 import { random, randomFloat, randomInteger } from '../levels/random';
 import {
   DIRT_PATCH_COLOR,
