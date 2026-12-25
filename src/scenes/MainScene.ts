@@ -152,6 +152,8 @@ const FULL_JUMP_HEIGHT = (1 + AIR_JUMPS) * JUMP_HEIGHT;
  * very top of a jump, which leaves no time to get across.
  */
 const LOW_SCENERY_HEIGHT = 0.75 * JUMP_HEIGHT;
+/** Height at which the player clears the regular tree: too high for one jump, easy with two. */
+const TREE_CLEARANCE = JUMP_HEIGHT + 1;
 /** Speed at which the player slides off low scenery after coming down on top of the scenery. */
 const SLIDE_OFF_SPEED = 120;
 
@@ -939,6 +941,9 @@ export class MainScene extends Phaser.Scene {
     const { height } = SCENERY_FRAMES[frame];
     if (frame === 'arch') {
       return this.height >= ARCH_CLEARANCE;
+    }
+    if (frame === 'tree') {
+      return this.height >= TREE_CLEARANCE;
     }
     return height <= LOW_SCENERY_HEIGHT && this.height >= height;
   }
