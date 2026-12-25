@@ -634,6 +634,10 @@ export class MainScene extends Phaser.Scene {
   private crossing?: SceneryPiece;
   private sceneryCollider!: Phaser.Physics.Arcade.Collider;
   private view: View = 'side';
+  /** The view that a game event asked for, until the camera is there. */
+  private cameraTarget?: 'side' | 'topDown';
+  /** Whether the player can control the character. A game event can turn this off. */
+  private hasControls = true;
   /** How long the player has been standing still, in seconds. */
   private stillTime = 0;
   private lastOnGround = -Infinity;
@@ -751,7 +755,10 @@ export class MainScene extends Phaser.Scene {
     this.applyTilt(0);
     this.startView('side');
     this.connectFriend();
-    this.runInstructions(GAME_EVENTS.start);
+    // On a debug map, the player builds, and does not wait for a story.
+    if (!this.debugMap) {
+      this.runInstructions(GAME_EVENTS.start);
+    }
     this.showEventProblems();
     if (this.debugMap) {
       this.startDebugMap();
@@ -760,6 +767,7 @@ export class MainScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     this.updateGamepad();
+    this.updateEventEffects();
     this.updateDebugMap();
     // The legs keep up with the speed.
     this.player.anims.timeScale = this.moveSpeed / WALK_SPEED;
@@ -818,12 +826,11 @@ export class MainScene extends Phaser.Scene {
     const { jump, shock, changeView, changeCharacter } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
-    shock.on('down', () => this.castOrb());
-    keyboard.addKey('E').on('down', () => this.castOrb());
-    changeView.on('down', () => this.changeView());
-    keyboard.addKey('Q').on('down', () => this.changeView());
-    changeCharacter.on('down', () => this.changeCharacter());
-    keyboard.addKey('C').on('down', () => this.changeCharacter());
+    const onPress = (keys: Phaser.Input.Keyboard.Key[], action: () => void) =>
+      keys.forEach((key) => key.on('down', () => this.hasControls && action()));
+    onPress([shock, keyboard.addKey('E')], () => this.castOrb());
+    onPress([changeView, keyboard.addKey('Q')], () => this.changeView());
+    onPress([changeCharacter, keyboard.addKey('C')], () => this.changeCharacter());
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }
@@ -3019,7 +3026,27 @@ export class MainScene extends Phaser.Scene {
             this.runInstructions(instructions.slice(index + 1), note),
           );
           return;
+        case 'camera':
+          this.cameraTarget = instruction.view;
+          break;
+        case 'controls':
+          this.hasControls = instruction.isEnabled;
+          break;
       }
+    }
+  }
+
+  /** Moves the camera for a game event, and keeps the keys up while the player has no controls. */
+  private updateEventEffects(): void {
+    if (this.cameraTarget === this.view) {
+      this.cameraTarget = undefined;
+    } else if (this.cameraTarget) {
+      // Does nothing while the view still changes or the player falls, so the next frame tries again.
+      this.changeView();
+    }
+    if (!this.hasControls) {
+      const keys = [this.cursors, this.wasd, this.gamepad.keys].flatMap((group) => Object.values(group));
+      keys.forEach((key: Phaser.Input.Keyboard.Key) => key.reset());
     }
   }
 

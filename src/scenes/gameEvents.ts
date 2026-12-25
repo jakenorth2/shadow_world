@@ -5,7 +5,12 @@ import { isSpeaker, type Speaker } from './speakers.ts';
 export type Instruction =
   | { kind: 'disappear' | 'play' | 'spawnNext' }
   | { kind: 'message'; text: string; speaker?: Speaker }
-  | { kind: 'timeout'; seconds: number };
+  | { kind: 'timeout'; seconds: number }
+  | { kind: 'camera'; view: 'side' | 'topDown' }
+  | { kind: 'controls'; isEnabled: boolean };
+
+/** The instructions that are about the note that the player collected. */
+const NOTE_KINDS: Instruction['kind'][] = ['disappear', 'play', 'spawnNext'];
 
 export interface GameEvents {
   /** What happens when the game starts. */
@@ -62,7 +67,7 @@ export function parseGameEvents(text: string): GameEvents {
       report(didYouMean(suggestInstruction(line)));
     } else if (!event) {
       report('This instruction needs an event above it.');
-    } else if (event === 'start' && instruction.kind !== 'message' && instruction.kind !== 'timeout') {
+    } else if (event === 'start' && NOTE_KINDS.includes(instruction.kind)) {
       report('No note has been collected when the game starts.');
     } else {
       instructions.push(instruction);
@@ -108,6 +113,16 @@ function parseInstruction(line: string): Instruction | undefined {
       return { kind: 'disappear' };
     case 'note plays':
       return { kind: 'play' };
+    case 'camera side':
+    case 'camera side view':
+      return { kind: 'camera', view: 'side' };
+    case 'camera top down':
+    case 'camera top down view':
+      return { kind: 'camera', view: 'topDown' };
+    case 'disable player controls':
+      return { kind: 'controls', isEnabled: false };
+    case 'enable player controls':
+      return { kind: 'controls', isEnabled: true };
     case SPAWN_NEXT:
       return { kind: 'spawnNext' };
     default:

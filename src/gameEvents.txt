@@ -5,7 +5,7 @@
 # Lines that start with "#" are notes for developers.
 #
 # Events:
-#   on game start:                            (only with messages and timeouts)
+#   on game start:                            (with every instruction that is not about a note)
 #   on player collect first music note:       (or second, third, ... tenth, 11th, 12th, ...)
 #   on player collect any other music note:   (every note without an event of its own)
 #
@@ -16,11 +16,21 @@
 #   msg "Any text"                          (or message: "Any text", or only "Any text")
 #   timeout 5s                              (waits before the lines below it; 5s is 5 seconds, 1m is 1 minute)
 #   mack "Any text"                         (Mack says the text, and his portrait shows)
+#   camera side                             (or camera top down)
+#   disable player controls                 (until: enable player controls)
 #
 # Note progression: C2 D2 E2 F2 G2 A2 B2 C3 D3 E3 F3 G3 A3 B3 C4
 on game start:
+disable player controls
 timeout 5s
-mack "you're probably wondering how I got here. I was just walking along, and then I fell into a hole."
+mack "you're probably wondering how I got here."
+mack "I was just walking along, and then I fell into a hole."
+camera top down
+mack "Now I gotta find out why I'm here."
+timeout 5s
+camera side
+timeout 2s
+enable player controls
 
 on player collect first music note:
 note disappears

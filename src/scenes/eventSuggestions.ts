@@ -14,6 +14,10 @@ const INSTRUCTIONS = [
   'note disappears',
   'note plays',
   SPAWN_NEXT,
+  'camera side',
+  'camera top down',
+  'disable player controls',
+  'enable player controls',
   ...TALKERS.map((word) => `${word} "Any text"`),
   'timeout 5s',
 ];
