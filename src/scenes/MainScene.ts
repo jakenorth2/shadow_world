@@ -42,7 +42,7 @@ import { placeCemeteries } from '../levels/cemeteries';
 import { INHABITANTS, placeInhabitant } from '../levels/inhabitants';
 import { placeNeighborhoods } from '../levels/neighborhoods';
 import { placePathArches, placePathFences } from '../levels/pathScenery';
-import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
+import { createRandom, random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { FIXED_SCENERY, WORLD } from '../levels/worlds';
 import { GamepadKeys } from '../input/gamepadKeys';
 import { TouchControls } from '../input/touchControls';
@@ -103,6 +103,7 @@ import {
 } from './palette';
 import { Fire, drawLogs } from './bonfire';
 import { MoundOutline } from './moundOutline';
+import { MusicNote } from './musicNote';
 import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
@@ -184,6 +185,10 @@ const SIT_DOWN_TIME = 15;
 const SHOCK_TIME = 700;
 /** Time between two changes of the color of a shocked creature, in milliseconds. */
 const SHOCK_FLASH_TIME = 70;
+/** Free room around the music note, in pixels. */
+const NOTE_ROOM = 16;
+/** How many random places the music note tries. */
+const NOTE_ATTEMPTS = 3000;
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -509,6 +514,8 @@ export class MainScene extends Phaser.Scene {
   private creatures: CreaturePiece[] = [];
   /** The neighborhoods and the cemeteries. */
   private sceneryGroups: SceneryPlacement[][] = [];
+  private note?: MusicNote;
+  private isFriendAtNote = false;
   /** Solid areas of the scenery on the top-down map. */
   private bases: Phaser.GameObjects.Zone[] = [];
   private pits: Pit[] = [];
@@ -629,6 +636,7 @@ export class MainScene extends Phaser.Scene {
 
     this.load.audio('dash', 'assets/Sounds/dash.mp3');
     this.load.audio('orb', 'assets/Sounds/orb.mp3');
+    this.load.audio('c2', 'assets/Sounds/c2.mp3');
 
     for (const { key } of PLAYER_ANIMATIONS) {
       if (key !== 'sit') {
@@ -678,6 +686,7 @@ export class MainScene extends Phaser.Scene {
     this.createGroundDirt();
     seedRandom(`${seed}/creatures`);
     this.createInhabitants();
+    this.createNote();
     this.createDebugLayer();
     this.createTiles();
     this.selectLane(laneAt(this.mapFeetY));
@@ -718,6 +727,7 @@ export class MainScene extends Phaser.Scene {
       this.updateTopDownView(time, delta / 1000);
     }
     this.updateCreatures(delta / 1000);
+    this.updateNote();
 
     for (const { image, scroll } of this.backgrounds) {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
@@ -851,7 +861,7 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private playSound(key: 'dash' | 'orb', volume: number): void {
+  private playSound(key: 'dash' | 'orb' | 'c2', volume: number): void {
     // Before the first key press or touch, a browser keeps sounds back and would play them later.
     if (!this.sound.locked) {
       this.sound.play(key, { volume });
@@ -1670,6 +1680,7 @@ export class MainScene extends Phaser.Scene {
       piece.fire?.follow(image, tilt);
     }
     this.creatures.forEach((creature) => this.showCreature(creature));
+    this.showNote();
     this.hint.setAlpha(1 - tilt);
     this.outline.setAlpha(tilt);
   }
@@ -2821,6 +2832,90 @@ export class MainScene extends Phaser.Scene {
       .setVisible(tilt > 0);
   }
 
+  /** Places a music note at a random free spot, the same one for everybody on this map. */
+  private createNote(): void {
+    this.note = undefined;
+    this.isFriendAtNote = false;
+    // On a debug map, only the player places things.
+    if (this.debugMap) {
+      return;
+    }
+    const random = createRandom(`${this.seed}/note`);
+    const between = (min: number, max: number) => Math.round(min + random() * (max - min));
+    for (let attempt = 0; attempt < NOTE_ATTEMPTS; attempt++) {
+      const x = between(NOTE_ROOM, MAP_SIZE - NOTE_ROOM);
+      const lane = Math.floor(random() * (MAP_SIZE / LANE_HEIGHT));
+      const floorY = lane * LANE_HEIGHT + between(NOTE_ROOM, LANE_HEIGHT - NOTE_ROOM);
+      if (this.isFloorFree(x, floorY) && this.isInFullView(x, floorY)) {
+        const shadow = this.createShadow('shadow-note', [{ x: 1, y: 0, width: 10, height: 5 }]);
+        this.note = new MusicNote(this, x, floorY, shadow, OUTLINE_COLOR);
+        return;
+      }
+    }
+  }
+
+  /** Whether something small at a place on the ground is easy to see and to reach in both views. */
+  private isInFullView(x: number, floorY: number): boolean {
+    const isInLane = (y: number) => laneAt(y) === laneAt(floorY);
+    const isBesideTerrain = [...this.pits, ...this.mounds, ...this.floaters].every(
+      (feature) =>
+        !isInLane(feature.mapY) ||
+        x < feature.x * TILE - NOTE_ROOM ||
+        x > (feature.x + feature.width) * TILE + NOTE_ROOM,
+    );
+    // The side view shows all the scenery of a lane at once.
+    const isBesideScenery = this.scenery.every(({ frame, x: left, floorY: bottom }) => {
+      const { width, height } = SCENERY_FRAMES[frame];
+      const isBeside = x < left - NOTE_ROOM / 2 || x > left + width + NOTE_ROOM / 2;
+      return isBeside || (!isInLane(bottom) && (bottom < floorY || bottom - height > floorY));
+    });
+    return isBesideTerrain && isBesideScenery;
+  }
+
+  /** Lets the music note float, and plays the note when the player walks over it. */
+  private updateNote(): void {
+    const { note, player } = this;
+    if (!note) {
+      return;
+    }
+    this.showNote();
+    const isSide = this.view === 'side';
+    if (!isSide && this.view !== 'topDown') {
+      return;
+    }
+    const isInLane = !isSide || laneAt(note.floorY) === laneAt(this.laneTop);
+    const visitor = isSide
+      ? { x: player.x, height: this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y }
+      : { x: player.x, feetY: player.y + FEET_OFFSET, height: this.height };
+    if (note.touch(isInLane && note.isTouchedBy(visitor, PLAYER_BODY.width))) {
+      this.playSound('c2', 1);
+    }
+  }
+
+  /** Places the music note for the current camera tilt, in the same way as a creature. */
+  private showNote(): void {
+    const { note, tilt } = this;
+    if (!note) {
+      return;
+    }
+    const { floorY } = note;
+    const isAbove = floorY < this.laneTop;
+    const isInside = !isAbove && floorY < this.laneTop + LANE_HEIGHT;
+    const isInSight = !isAbove || tilt === 1 || floorY >= this.topDownScroll;
+    const isNear = tilt > 0 && tilt < 1 && floorY > this.bandTop + NEAR_SCENERY_TOP;
+    note.show({
+      groundY:
+        isAbove || isInside
+          ? Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt)
+          : floorY + TERRAIN_SLIDE * (1 - tilt),
+      heightShare: Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt),
+      tilt,
+      alpha: isAbove ? (isInSight ? tilt : 0) : 1,
+      depth: (isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000,
+      isVisible: isInside || tilt > 0,
+    });
+  }
+
   /** Creates the invisible solid areas that a piece of scenery covers on the top-down floor. */
   private createSceneryBases(placement: SceneryPlacement): Phaser.GameObjects.Zone[] {
     const { x, floorY } = placement;
@@ -3664,6 +3759,15 @@ export class MainScene extends Phaser.Scene {
       }
     }
     this.friendWasDashing = state.isDashing;
+    const { note } = this;
+    const isAtNote =
+      note !== undefined &&
+      state.lane === laneAt(note.floorY) &&
+      note.isTouchedBy({ x, height, feetY: state.isInSideView ? undefined : feetY }, PLAYER_BODY.width);
+    if (isAtNote && !this.isFriendAtNote && isOnScreen) {
+      this.playSound('c2', FRIEND_VOLUME);
+    }
+    this.isFriendAtNote = isAtNote;
     this.friend.show({ ...state, ...pose }, {
       x,
       y,

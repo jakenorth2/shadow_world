@@ -60,6 +60,11 @@ map. The `B` key shows or hides the lanes and a few facts.
 On the other maps, an archer walks around in every neighborhood of the country, and a bat flies around every
 cemetery. Neither of them hurts the player.
 
+## Music note
+
+Every map except the debug maps has one black music note at a random place, always the same place on the same
+map. The note floats up and down, and plays a sound when a player walks over the note.
+
 ## Controls
 
 | Action | Keyboard | Phone or tablet | Controller, such as the Backbone |
