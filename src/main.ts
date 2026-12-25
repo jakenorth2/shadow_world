@@ -2,6 +2,13 @@ import * as Phaser from 'phaser';
 import { GRAVITY, MainScene } from './scenes/MainScene';
 import { BACKDROP_COLOR, toCss } from './scenes/palette';
 
+// An iPhone in silent mode mutes the sounds of a web page, unless the page asks for playback.
+// Only Safari has this setting (from iOS 16.4), and TypeScript does not know it yet.
+const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+if (audioSession) {
+  audioSession.type = 'playback';
+}
+
 export const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
