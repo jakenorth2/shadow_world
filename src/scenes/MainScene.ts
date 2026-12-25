@@ -114,6 +114,7 @@ import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { loadCharacter, otherCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
 import { createSittingTexture } from './sitting';
+import { ScreenMessage } from './screenMessage';
 import { ShockOrb } from './shockOrb';
 import { Fireflies } from './fireflies';
 import { GroundDirt, type PathArea } from './groundDirt';
@@ -189,6 +190,10 @@ const SHOCK_FLASH_TIME = 70;
 const NOTE_ROOM = 16;
 /** How many random places the music note tries. */
 const NOTE_ATTEMPTS = 3000;
+const NOTE_MESSAGE =
+  'Every note is different. Music evokes emotion.\nBut alone, a note is simple and pure.';
+/** How long the message of the music note takes to appear and to disappear, and how long it stays (milliseconds). */
+const NOTE_MESSAGE_TIME = { fadeIn: 800, stay: 5000, fadeOut: 800 };
 /** The wandering character looks for a place with this much room for the way around, in pixels. */
 const WANDERER_REACH = 80;
 const WANDERER_ATTEMPTS = 300;
@@ -589,6 +594,7 @@ export class MainScene extends Phaser.Scene {
   /** The mound or platform that the friend is on or above. */
   private friendLedge?: Mound | Platform;
   private notice!: Phaser.GameObjects.Text;
+  private message!: ScreenMessage;
   /** True while the player walks behind the scenery in the side view. */
   private behindScenery = false;
   /** Pixels of the textures that were checked for overlap, by texture key. */
@@ -2951,6 +2957,10 @@ export class MainScene extends Phaser.Scene {
       : { x: player.x, feetY: player.y + FEET_OFFSET, height: this.height };
     if (note.touch(isInLane && note.isTouchedBy(visitor, PLAYER_BODY.width))) {
       this.playSound('c2', 1);
+      // Both are at the top of the screen.
+      this.tweens.killTweensOf(this.notice);
+      this.notice.setAlpha(0);
+      this.message.show(NOTE_MESSAGE, NOTE_MESSAGE_TIME);
     }
   }
 
@@ -3253,6 +3263,8 @@ export class MainScene extends Phaser.Scene {
   private connectFriend(): void {
     const shadow = this.createShadow('shadow-player', [{ x: 1, y: 0, ...PLAYER_SHADOW }]);
     this.friend = new Friend(this, PLAYER_FRAME.frameHeight, shadow);
+    this.message = new ScreenMessage(this.game.canvas, this.scale.width);
+    this.events.once('shutdown', () => this.message.destroy());
     this.notice = this.add
       .text(this.scale.width / 2, 14, '', { fontFamily: 'monospace', fontSize: '10px', color: '#f4d873' })
       .setStroke('#000000', 3)
@@ -3302,6 +3314,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   private showNotice(text: string): void {
+    this.message.hide();
     this.tweens.killTweensOf(this.notice);
     this.notice.setText(text).setAlpha(1);
     this.tweens.add({ targets: this.notice, alpha: 0, delay: NOTICE_TIME, duration: 500 });

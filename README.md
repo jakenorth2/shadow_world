@@ -63,7 +63,8 @@ cemetery. Neither of them hurts the player.
 ## Music note
 
 Every map except the debug maps has one black music note at a random place, always the same place on the same
-map. The note floats up and down, and plays a sound when a player walks over the note.
+map. The note floats up and down, and plays a sound when a player walks over the note. The player who
+walks over the note also sees a message at the top of the screen.
 
 ## Controls
 
