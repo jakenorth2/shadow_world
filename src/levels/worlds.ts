@@ -71,16 +71,22 @@ export interface World {
     count: number;
     platforms: { type: PlatformType; offset: number; top: number }[];
   }[];
-  /** How many pieces of scenery to scatter over the top-down map. */
-  sceneryCounts: Partial<Record<SceneryName, number>>;
+  /** How many pieces of scenery to scatter over the top-down map. A range gives a random number. */
+  sceneryCounts: Partial<Record<SceneryName, number | Range>>;
   /** Groups of houses with fences, if any: how many on a map, and how many houses in each. */
   neighborhoods?: { count: Range; houses: Range };
+  /** Groups of burial mounds: how many on a map, and how many burial mounds in each. */
+  cemeteries: { count: Range; mounds: Range };
 }
 
-interface Range {
+export interface Range {
   min: number;
   max: number;
 }
+
+/** Every world has the same cemeteries, and a few single burial mounds away from the cemeteries. */
+const CEMETERIES: World['cemeteries'] = { count: { min: 1, max: 2 }, mounds: { min: 2, max: 4 } };
+const SINGLE_GRAVES: Range = { min: 1, max: 3 };
 
 /**
  * Pieces with a fixed place on the top-down map of every world, in pixels. The bonfire burns in the
@@ -137,11 +143,12 @@ const COUNTRY: World = {
     { count: 5, platforms: [{ type: 'wide', offset: 0, top: 8 }] },
     { count: 4, platforms: [{ type: 'bridge', offset: 0, top: 8 }] },
   ],
+  cemeteries: CEMETERIES,
   sceneryCounts: {
     tree: 22,
     pine: 22,
     bigTree: 14,
-    graves: 14,
+    graves: SINGLE_GRAVES,
     fence: 12,
     crookedTree: 8,
     signpost: 8,
@@ -220,6 +227,7 @@ const MOUNTAIN: World = {
     { count: 4, platforms: [{ type: 'spine', offset: 0, top: 8 }] },
     { count: 3, platforms: [{ type: 'vault', offset: 0, top: 9 }] },
   ],
+  cemeteries: CEMETERIES,
   sceneryCounts: {
     rock: 14,
     rocks: 12,
@@ -234,6 +242,7 @@ const MOUNTAIN: World = {
     hangingTree: 6,
     tower: 5,
     arch: 5,
+    graves: SINGLE_GRAVES,
     ribs: 5,
     dragonSkull: 5,
     leaningTower: 4,
@@ -296,6 +305,7 @@ const SWAMP: World = {
     { count: 4, platforms: [{ type: 'wide', offset: 0, top: 8 }] },
     { count: 3, platforms: [{ type: 'walkway', offset: 0, top: 8 }] },
   ],
+  cemeteries: CEMETERIES,
   sceneryCounts: {
     mushrooms: 20,
     hangingTree: 17,
@@ -306,7 +316,7 @@ const SWAMP: World = {
     fallenBranch: 10,
     thorns: 10,
     tree: 8,
-    graves: 7,
+    graves: SINGLE_GRAVES,
     signpost: 6,
     brokenFence: 6,
     skeleton: 5,

@@ -18,8 +18,9 @@ const MAX_ATTEMPTS = 1000;
 /** Share of the fences that become a row, and the largest number of fences in a row. */
 const FENCE_ROW_CHANCE = 0.2;
 const FENCE_ROW_LENGTH = 3;
-/** Least distance from a single house to the houses of a neighborhood, in pixels. */
+/** Least distance from a single house to a neighborhood, and from a single burial mound to the others. */
 const HOUSE_GAP = 200;
+const GRAVES_GAP = 200;
 /** Depth of the oval pits and mounds on the top-down map, compared to their width. */
 export const OVAL_FLATNESS = 0.5;
 /** Tiles at both ends of the level that stay flat. The player starts at the left end. */
@@ -182,20 +183,21 @@ export function layGround(pits: TerrainPlacement[], mounds: TerrainPlacement[]):
   return areas;
 }
 
-/** Scatters the scenery over a square map, clear of the terrain and of the neighborhoods. */
+/** Scatters the scenery over a square map, clear of the terrain and of the neighborhoods and cemeteries. */
 export function scatterScenery(
   mapSize: number,
   tileSize: number,
   terrain: TerrainPlacement[],
-  neighborhoods: SceneryPlacement[],
+  groups: SceneryPlacement[],
 ): SceneryPlacement[] {
   const placements: SceneryPlacement[] = [...FIXED_SCENERY];
   const occupied = [
     ...terrain.map((feature) => coverArea(feature, tileSize)),
     ...FIXED_SCENERY.map(coverPicture),
-    ...neighborhoods.map(coverPicture),
+    ...groups.map(coverPicture),
   ];
-  const homes = neighborhoods.filter(({ frame }) => frame === 'house').map(coverPicture);
+  const homes = groups.filter(({ frame }) => frame === 'house').map(coverPicture);
+  const graves = groups.filter(({ frame }) => frame === 'graves').map(coverPicture);
   // Place the widest pieces first, while there is still plenty of room.
   const names = (Object.keys(WORLD.sceneryCounts) as SceneryName[]).sort(
     (a, b) => SCENERY_FRAMES[b].width - SCENERY_FRAMES[a].width,
@@ -203,14 +205,23 @@ export function scatterScenery(
 
   for (const frame of names) {
     const { width, height } = SCENERY_FRAMES[frame];
-    for (let count = 0; count < WORLD.sceneryCounts[frame]!; count++) {
+    const wanted = WORLD.sceneryCounts[frame]!;
+    const total = typeof wanted === 'number' ? wanted : randomInteger(wanted.min, wanted.max);
+    for (let count = 0; count < total; count++) {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const x = randomInteger(0, mapSize - width);
         const floorY = randomInteger(height + GAP, mapSize - GAP);
         const area = coverPicture({ frame, x, floorY });
-        if (hasGap(area, occupied) && (frame !== 'house' || hasGap(area, homes, HOUSE_GAP))) {
+        if (
+          hasGap(area, occupied) &&
+          (frame !== 'house' || hasGap(area, homes, HOUSE_GAP)) &&
+          (frame !== 'graves' || hasGap(area, graves, GRAVES_GAP))
+        ) {
           placements.push({ frame, x, floorY });
           occupied.push(area);
+          if (frame === 'graves') {
+            graves.push(area);
+          }
           break;
         }
       }
@@ -249,7 +260,7 @@ export function scatterFenceRows(
   tileSize: number,
   terrain: TerrainPlacement[],
   scenery: SceneryPlacement[],
-  neighborhoods: SceneryPlacement[],
+  groups: SceneryPlacement[],
 ): SceneryPlacement[] {
   const added: SceneryPlacement[] = [];
   const terrainAreas = terrain.map((feature) => coverArea(feature, tileSize));
@@ -259,7 +270,7 @@ export function scatterFenceRows(
       continue;
     }
     const length = randomInteger(2, FENCE_ROW_LENGTH);
-    const others = [...scenery, ...neighborhoods, ...added].filter((piece) => piece !== first);
+    const others = [...scenery, ...groups, ...added].filter((piece) => piece !== first);
     const occupied = [...terrainAreas, ...others.map(coverPicture)];
     const row = [first];
     // Go on at the other end of the row where something is in the way.

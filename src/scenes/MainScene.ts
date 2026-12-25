@@ -37,6 +37,7 @@ import {
   type DebugMap,
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
+import { placeCemeteries } from '../levels/cemeteries';
 import { placeNeighborhoods } from '../levels/neighborhoods';
 import { placePathArches, placePathFences } from '../levels/pathScenery';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
@@ -2469,13 +2470,21 @@ export class MainScene extends Phaser.Scene {
         terrain,
         `${this.seed}/neighborhoods`,
       ).flat();
+      const cemeteries = placeCemeteries(
+        MAP_SIZE,
+        TILE,
+        terrain,
+        neighborhoods,
+        `${this.seed}/cemeteries`,
+      ).flat();
+      const groups = [...neighborhoods, ...cemeteries];
       const placements = flipScenery(
-        scatterScenery(MAP_SIZE, TILE, terrain, neighborhoods),
+        scatterScenery(MAP_SIZE, TILE, terrain, groups),
         `${this.seed}/flips`,
       );
-      this.scenery = [...placements, ...neighborhoods].map((placement) => this.createSceneryPiece(placement));
+      this.scenery = [...placements, ...groups].map((placement) => this.createSceneryPiece(placement));
       seedRandom(`${this.seed}/fences`);
-      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements, neighborhoods)) {
+      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements, groups)) {
         this.scenery.push(this.createSceneryPiece(placement));
       }
     }
