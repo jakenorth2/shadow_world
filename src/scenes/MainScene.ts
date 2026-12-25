@@ -70,6 +70,7 @@ import {
 import {
   GRASS_PATCH_WIDTH,
   createFootShade,
+  createOutlineBreaks,
   HEIGHT_FROM_ABOVE,
   drawMound,
   drawPlatform,
@@ -2220,6 +2221,7 @@ export class MainScene extends Phaser.Scene {
       ...sizes,
       // The outline has its own random numbers, so the rest of the map does not depend on it.
       outline: new MoundOutline(sizes.width, sizes.length, `${this.seed}/mound-${x}-${mapY}`),
+      outlineBreaks: createOutlineBreaks(`${this.seed}/mound-breaks-${x}-${mapY}`),
       heaps,
       frontGaps,
       footDirt,
@@ -2253,6 +2255,7 @@ export class MainScene extends Phaser.Scene {
       width: width * TILE,
       length: (width * TILE * OVAL_FLATNESS) / 2,
       drop: tiles.length * TILE,
+      outlineBreaks: createOutlineBreaks(`${this.seed}/platform-breaks-${x}-${mapY}`),
       hasDirt: (dirtX, dirtY) =>
         this.isTilePixelVisible(
           tiles[Math.floor(dirtY / TILE)][Math.floor(dirtX / TILE)],

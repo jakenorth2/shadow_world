@@ -1,4 +1,4 @@
-import { random } from '../levels/random';
+import { createRandom, random } from '../levels/random';
 import { BoardMark } from './createBoards';
 import { DIRT_BRIGHTNESS } from './dirtTexture';
 import {
@@ -38,6 +38,19 @@ const GRASS_ROOM = 16;
 /** Heights look shorter from above: their size there, compared to the side view. */
 export const HEIGHT_FROM_ABOVE = 0.6;
 
+/**
+ * The part of the edge of raised ground and platforms with a bright outline, on a clock that lies on the top:
+ * counterclockwise from the first hour to the second one, over 12 o'clock.
+ */
+const OUTLINE_HOURS = { from: 3, to: 10 };
+/**
+ * One or two breaks in the bright outline near each of its ends, in pixels along the line: the
+ * distance from the end or from the break before, and the length of the break.
+ */
+const OUTLINE_BREAKS = { distance: { min: 3, max: 8 }, length: { min: 2, max: 4 }, secondChance: 0.6 };
+/** A narrower top only gets the first break at each end, so that the middle stays whole, in pixels. */
+const TWO_BREAKS_WIDTH = 60;
+
 enum Part {
   Empty,
   Top,
@@ -62,6 +75,17 @@ enum Part {
   Ground,
 }
 
+/** A part of the outline that is missing, in pixels along the line from its end. */
+interface OutlineBreak {
+  start: number;
+  end: number;
+}
+
+interface OutlineBreaks {
+  left: OutlineBreak[];
+  right: OutlineBreak[];
+}
+
 export interface MoundShape {
   /** Size of the mound in pixels: `length` is half the depth of the oval seen from above. */
   width: number;
@@ -69,6 +93,8 @@ export interface MoundShape {
   wall: number;
   /** The uneven edge of the top, seen from above. */
   outline: MoundOutline;
+  /** Breaks in the bright outline near its left and its right end, from `createOutlineBreaks`. */
+  outlineBreaks: OutlineBreaks;
   /** How far the dirt sticks out, for each pixel along an edge. The pattern repeats. */
   bumps: number[];
   /** Whether the grass has a pixel at `x` along the mound and `y` pixels above its foot. */
@@ -121,6 +147,25 @@ export function createFootShade(moundWidth: number): number[] {
     const side = Math.min(1, Math.max(0, (across - 0.6) / 0.3));
     return Math.max(spots, side * (0.7 + 0.3 * patch));
   });
+}
+
+/** Chooses the breaks in the bright outline. The same seed always gives the same breaks. */
+export function createOutlineBreaks(seed: string): OutlineBreaks {
+  const ownRandom = createRandom(seed);
+  const between = ({ min, max }: { min: number; max: number }) =>
+    min + Math.floor(ownRandom() * (max - min + 1));
+  const createSide = () => {
+    const breaks: OutlineBreak[] = [];
+    const count = ownRandom() < OUTLINE_BREAKS.secondChance ? 2 : 1;
+    let place = 0;
+    for (let index = 0; index < count; index++) {
+      const start = place + between(OUTLINE_BREAKS.distance);
+      place = start + between(OUTLINE_BREAKS.length);
+      breaks.push({ start, end: place });
+    }
+    return breaks;
+  };
+  return { left: createSide(), right: createSide() };
 }
 
 /** Size of the picture that `drawMound` needs, and the row of the middle of the mound's base. */
@@ -280,7 +325,125 @@ export function drawMound(context: CanvasRenderingContext2D, shape: MoundShape, 
   }
 
   smoothFoot(parts, width, height, topY);
-  paintParts(context, parts, width, height, tilt, FRINGE_COLOR, shape.dirtTexture);
+  const trimOutline = createOutlineTrimmer({
+    width: moundWidth,
+    length,
+    left: SIDE_ROOM,
+    topY,
+    pictureWidth: width,
+    backAt: (x) => shape.outline.backAt(x) * tilt,
+    breaks: shape.outlineBreaks,
+  });
+  paintParts(context, parts, width, height, tilt, FRINGE_COLOR, shape.dirtTexture, trimOutline);
+}
+
+/** The hour in a direction from the middle: below 0 on the left of 12 o'clock, and above 0 on the right. */
+const clockHour = (across: number, up: number) => (Math.atan2(across, up) / Math.PI) * 6;
+const isOutlineHour = (hour: number) =>
+  hour >= OUTLINE_HOURS.to - 12 && hour <= OUTLINE_HOURS.from;
+
+/** The top of raised ground or of a platform, as it is in the picture. All values are in pixels. */
+interface OutlinedTop {
+  width: number;
+  /** Half the depth at the current camera tilt. */
+  length: number;
+  /** Left edge of the top in the picture. */
+  left: number;
+  /** Row of the middle of the top in the picture. */
+  topY: number;
+  pictureWidth: number;
+  /** The back edge in a column of the top, from the middle. Above the middle is below 0. */
+  backAt: (x: number) => number;
+  breaks: OutlineBreaks;
+}
+
+/** Keeps the part of the bright outline between the two `OUTLINE_HOURS`, with the breaks near its ends. */
+function createOutlineTrimmer({
+  width,
+  length,
+  left,
+  topY,
+  pictureWidth,
+  backAt,
+  breaks,
+}: OutlinedTop): (pixels: number[]) => number[] {
+  const acrossAt = (x: number) => (x + 0.5) / (width / 2) - 1;
+  // The hours count at the edge itself, because the grass sticks out above the edge.
+  const isEdgeBright = (x: number) => isOutlineHour(clockHour(acrossAt(x), -backAt(x) / length));
+  let first = Math.floor(width / 2);
+  let last = first;
+  while (first > 0 && isEdgeBright(first - 1)) {
+    first--;
+  }
+  while (last < width - 1 && isEdgeBright(last + 1)) {
+    last++;
+  }
+  const count = width < TWO_BREAKS_WIDTH ? 1 : 2;
+  const ownBreaks = { left: breaks.left.slice(0, count), right: breaks.right.slice(0, count) };
+  return (pixels) => {
+    const line = pixels.filter((index) => {
+      const x = (index % pictureWidth) - left;
+      // At the left and right ends, the edge can run straight down past the last hour.
+      const up = topY + 1 - Math.floor(index / pictureWidth);
+      // The outline is one pixel outside of the edge.
+      return x >= first - 1 && x <= last + 1 && isOutlineHour(clockHour(acrossAt(x), up / length));
+    });
+    return breakOutline(line, pictureWidth, ownBreaks);
+  };
+}
+
+/** Leaves out the breaks near both ends of a line of pixels, which are places in the picture. */
+function breakOutline(
+  line: number[],
+  width: number,
+  breaks: OutlineBreaks,
+): number[] {
+  const missing = new Set<number>();
+  const pixels = new Set(line);
+  const columns = line.map((index) => index % width);
+  // Each end is the lowest pixel in the outermost column. Later places are lower.
+  const sides = [
+    { column: Math.min(...columns), parts: breaks.left },
+    { column: Math.max(...columns), parts: breaks.right },
+  ];
+  for (const { column, parts } of sides) {
+    // Follow the line from its end, also around the grass, one pixel at a time.
+    let front = line.filter((index) => index % width === column).slice(-1);
+    const seen = new Set(front);
+    const last = Math.max(...parts.map(({ end }) => end));
+    for (let distance = 0; distance < last && front.length > 0; distance++) {
+      if (parts.some(({ start, end }) => distance >= start && distance < end)) {
+        front.forEach((index) => missing.add(index));
+      }
+      const next: number[] = [];
+      for (const index of front) {
+        for (const row of [-width, 0, width]) {
+          for (const neighbor of [index + row - 1, index + row, index + row + 1]) {
+            if (pixels.has(neighbor) && !seen.has(neighbor)) {
+              seen.add(neighbor);
+              next.push(neighbor);
+            }
+          }
+        }
+      }
+      if (next.length === 0) {
+        // The line can have a small gap of its own, so go on at the nearest pixel behind the gap.
+        const distanceTo = (index: number) =>
+          Math.hypot(
+            (index % width) - (front[0] % width),
+            Math.floor(index / width) - Math.floor(front[0] / width),
+          );
+        const rest = line.filter((index) => !seen.has(index));
+        const nearest = rest.sort((a, b) => distanceTo(a) - distanceTo(b))[0];
+        if (nearest !== undefined) {
+          seen.add(nearest);
+          next.push(nearest);
+        }
+      }
+      front = next;
+    }
+  }
+  return line.filter((index) => !missing.has(index));
 }
 
 /** Removes single specks around the foot of the wall, and closes small holes in the shadow. */
@@ -322,6 +485,8 @@ export interface PlatformShape {
   length: number;
   /** Height of the artwork from the side view, which hangs from the front edge of the top. */
   drop: number;
+  /** Breaks in the bright outline near its left and its right end, from `createOutlineBreaks`. */
+  outlineBreaks: OutlineBreaks;
   /** Whether the artwork has a pixel at `x` along the platform and `y` pixels below its top. */
   hasDirt: (x: number, y: number) => boolean;
   /** Marks on a top that is made of boards: `2 * length` rows of `width` pixels. */
@@ -336,7 +501,11 @@ export interface PlatformShape {
 }
 
 /** Size of the picture that `drawPlatform` needs, and the row of the middle of the top. */
-export function measurePlatform({ width, length, drop }: PlatformShape) {
+export function measurePlatform({
+  width,
+  length,
+  drop,
+}: Pick<PlatformShape, 'width' | 'length' | 'drop'>) {
   const topY = length + 1;
   return { width: width + 2 * MARGIN, height: topY + length + drop + 1, topY };
 }
@@ -354,10 +523,14 @@ export function drawPlatform(
   const parts = new Uint8Array(width * height);
   const shorten = 1 - (1 - HEIGHT_FROM_ABOVE) * tilt;
   const length = shape.length * tilt;
+  /** How far the back and the front edge are from the middle. */
+  const reachAt = (x: number) => {
+    const across = (x + 0.5) / (shape.width / 2) - 1;
+    return Math.round(length * Math.sqrt(1 - across * across));
+  };
 
   for (let x = 0; x < shape.width; x++) {
-    const across = (x + 0.5) / (shape.width / 2) - 1;
-    const reach = Math.round(length * Math.sqrt(1 - across * across));
+    const reach = reachAt(x);
     const set = (y: number, part: Part) => {
       parts[y * width + x + MARGIN] = part;
     };
@@ -386,7 +559,16 @@ export function drawPlatform(
       }
     }
   }
-  paintParts(context, parts, width, height, tilt, BRIGHT_COLOR);
+  const trimOutline = createOutlineTrimmer({
+    width: shape.width,
+    length,
+    left: MARGIN,
+    topY,
+    pictureWidth: width,
+    backAt: (x) => -reachAt(x),
+    breaks: shape.outlineBreaks,
+  });
+  paintParts(context, parts, width, height, tilt, BRIGHT_COLOR, undefined, trimOutline);
 }
 
 /** Paints the dirt and the grass brighter, and the outline stronger, the more the camera tilts. */
@@ -397,7 +579,9 @@ function paintParts(
   height: number,
   tilt: number,
   outline: Color,
-  dirtTexture?: Uint8Array,
+  dirtTexture: Uint8Array | undefined,
+  /** Chooses which pixels of the whole outline to paint. */
+  trimOutline: (pixels: number[]) => number[],
 ): void {
   const image = context.createImageData(width, height);
   const paint = (index: number, color: Color, brightness: number, alpha: number) => {
@@ -407,6 +591,7 @@ function paintParts(
     image.data[start + 2] = color[2] * brightness;
     image.data[start + 3] = alpha * 255;
   };
+  const outlinePixels: number[] = [];
   const isTop = (part: Part | undefined) =>
     part === Part.Top ||
     part === Part.Grass ||
@@ -454,9 +639,12 @@ function paintParts(
         isTop(parts[index - width]) ||
         isTop(parts[index + width]);
       if (touchesTop) {
-        paint(index, outline, 1, tilt);
+        outlinePixels.push(index);
       }
     }
+  }
+  for (const index of trimOutline(outlinePixels)) {
+    paint(index, outline, 1, tilt);
   }
   context.putImageData(image, 0, 0);
 }
