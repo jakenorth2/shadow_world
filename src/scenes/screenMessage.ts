@@ -16,10 +16,10 @@ const TOP = 6;
 const PADDING = { x: 7, y: 4 };
 /** Least room at the left and right of the message. */
 const MARGIN = 6;
-/** Width and height of a portrait. Half of the portrait is outside the left edge of the message. */
-const PORTRAIT_SIZE = 38;
+/** Size of a portrait, four times as large as the character in the game. Half of it is outside the left edge. */
+const PORTRAIT = { width: 4 * 8, height: 4 * 11 };
 /** The message of a speaker is at least this high. The hair of the speaker sticks out above the message. */
-const SPEECH_HEIGHT = 32;
+const SPEECH_HEIGHT = 38;
 
 /**
  * A message at the top of the screen. The browser draws the message above the game, because the picture
@@ -98,7 +98,7 @@ export class ScreenMessage {
     // Whole pixels of the screen keep the letters sharp.
     const size = (value: number) => `${Math.round(value * pixel)}px`;
     // The part of the portrait on each side of the left edge.
-    const half = this.portrait.hidden ? 0 : PORTRAIT_SIZE / 2;
+    const half = this.portrait.hidden ? 0 : PORTRAIT.width / 2;
     Object.assign(this.root.style, {
       left: '0',
       top: `${Math.round(Math.max(area.top, 0) + TOP * pixel)}px`,
@@ -111,8 +111,8 @@ export class ScreenMessage {
     this.text.style.filter = `blur(${(BLUR * pixel).toFixed(2)}px)`;
     Object.assign(this.portrait.style, {
       left: size(-half),
-      width: size(PORTRAIT_SIZE),
-      height: size(PORTRAIT_SIZE),
+      width: size(PORTRAIT.width),
+      height: size(PORTRAIT.height),
     });
     this.root.style.left = `${Math.round((left + right + half * pixel - this.root.offsetWidth) / 2)}px`;
   };
