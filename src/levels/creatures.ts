@@ -126,7 +126,7 @@ export const CREATURES = {
   },
   girl: {
     folder: 'Girl', file: 'girl_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
-    middle: 32, width: 8, height: 20,
+    middle: 32, width: 8, height: 17,
     speed: 28,
     walk: { file: 'girl_walk', frameRate: 8 },
   },
