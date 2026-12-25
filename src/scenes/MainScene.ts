@@ -310,6 +310,8 @@ const HIDING_SCENERY: readonly SceneryName[] = [
   'smallPine',
   'pillar',
 ];
+/** How far a piece sinks into the ground in the side view, which hides an uneven bottom, in pixels. */
+const SIDE_VIEW_SINK: Partial<Record<SceneryName, number>> = { tent: 8 };
 /** Size of the friend in the side view while the friend walks behind or in front of a pit. */
 const PIT_DETOUR_SCALE = { behind: 0.7, inFront: 1.2 };
 /** Distance over which the friend changes to that size at both ends of a pit, in pixels. */
@@ -1553,16 +1555,17 @@ export class MainScene extends Phaser.Scene {
     for (const piece of this.scenery) {
       const { frame, image, shadow, footing, x, floorY, band } = piece;
       image.setTexture(`scenery-${shade}`, frame);
+      const sideY = this.bandTop + GROUND_ROW * TILE + (SIDE_VIEW_SINK[frame] ?? 0);
       let depth = DEPTH.standing;
       let scale = 1;
       let alpha = 1;
       if (band === 'inside') {
         image.x = x;
-        image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt));
+        image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
       } else if (band === 'above') {
         // The same as the raised ground from there.
         image.x = x;
-        image.y = Math.round(Phaser.Math.Linear(this.bandTop + GROUND_ROW * TILE, floorY, tilt));
+        image.y = Math.round(Phaser.Math.Linear(sideY, floorY, tilt));
         alpha = farAlpha(floorY);
       } else {
         // Near scenery leaves through the bottom.
