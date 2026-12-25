@@ -1,3 +1,4 @@
+import type { PathPoint } from '../levels/pathArches';
 import { random, randomFloat, randomInteger } from '../levels/random';
 import {
   DIRT_PATCH_COLOR,
@@ -179,7 +180,7 @@ export class GroundDirt {
   private readonly depths: Float32Array;
   private readonly noise = createNoise(randomInteger(0, 2 ** 30));
   /** The middle of every path, from one end to the other. */
-  readonly pathPoints: { x: number; y: number; radius: number }[] = [];
+  readonly paths: PathPoint[][] = [];
 
   constructor(
     private readonly size: number,
@@ -291,6 +292,8 @@ export class GroundDirt {
       });
     }
 
+    const path: PathPoint[] = [];
+    this.paths.push(path);
     points.forEach(({ x, y }, place) => {
       // The path is narrower in some places, and ends in a point where the path peters out.
       const uneven = 1 + 0.3 * noise.soft(place, 0, 11, layer + 20);
@@ -299,7 +302,7 @@ export class GroundDirt {
       const width = radius * uneven * starting * ending;
       if (width > 2) {
         this.addOval(x, y, width, width * 0.8);
-        this.pathPoints.push({ x, y, radius: width });
+        path.push({ x, y, radius: width });
       }
     });
   }

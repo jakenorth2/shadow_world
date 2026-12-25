@@ -38,12 +38,15 @@ import {
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
 import { placeNeighborhoods } from '../levels/neighborhoods';
+import { placePathArches } from '../levels/pathArches';
 import { random, randomFloat, randomInteger, randomSign, seedRandom } from '../levels/random';
 import { FIXED_SCENERY, WORLD } from '../levels/worlds';
 import { GamepadKeys } from '../input/gamepadKeys';
 import { TouchControls } from '../input/touchControls';
 import {
   OVAL_FLATNESS,
+  coverArea,
+  coverPicture,
   findBases,
   flipPart,
   flipScenery,
@@ -2095,7 +2098,7 @@ export class MainScene extends Phaser.Scene {
     if (this.debugMap) {
       return;
     }
-    const coverPicture = ({ image }: { image: Phaser.GameObjects.Image }): PathArea => {
+    const coverImage = ({ image }: { image: Phaser.GameObjects.Image }): PathArea => {
       const { left, right, top, bottom } = image.getBounds();
       return { left, right, top, bottom };
     };
@@ -2116,7 +2119,7 @@ export class MainScene extends Phaser.Scene {
           bottom: piece.floorY,
         })),
       ],
-      covered: [...this.mounds, ...this.scenery].map(coverPicture),
+      covered: [...this.mounds, ...this.scenery].map(coverImage),
     });
     const key = 'ground-dirt';
     if (this.textures.exists(key)) {
@@ -2134,6 +2137,21 @@ export class MainScene extends Phaser.Scene {
       }
       return !isBare;
     });
+    this.createPathArches(dirt);
+  }
+
+  /** Adds a few arches that a narrow path leads through from north to south. */
+  private createPathArches(dirt: GroundDirt): void {
+    const terrain = [...this.pits, ...this.mounds, ...this.floaters];
+    const arches = placePathArches(
+      dirt.paths,
+      (x, y) => dirt.isBare(x, y),
+      [...terrain.map((feature) => coverArea(feature, TILE)), ...this.scenery.map(coverPicture)],
+      MAP_SIZE,
+      `${this.seed}/path-arches`,
+    ).map((placement) => this.createSceneryPiece(placement));
+    this.scenery.push(...arches);
+    this.bases.push(...arches.flatMap(({ zones }) => zones));
   }
 
   /** Creates the things that only debug mode shows: bright lines between the lanes, and some facts. */
