@@ -18,6 +18,11 @@
 #   mack "Any text"                         (or celia "Any text"; the character says the text, and the portrait shows)
 #   camera side                             (or camera top down)
 #   disable player controls                 (until: enable player controls)
+#   celia walk from bottom right window to right side of mack
+#   celia walks off camera from the direction she came
+#
+# The next line does not wait until an instruction has finished, except after a timeout and between two messages.
+# With -> at the end of a line, the next line always waits.
 #
 # Note progression: C2 D2 E2 F2 G2 A2 B2 C3 D3 E3 F3 G3 A3 B3 C4
 on game start:
@@ -28,6 +33,11 @@ mack "I was just walking along, and then I fell into a hole."
 camera top down
 mack "Now I gotta find out why I'm here."
 timeout 5s
+celia walk from bottom right window to right side of mack ->
+celia "Music is a magical tool."
+celia "Go find the first note."
+celia walks off camera from the direction she came ->
+mack "..."
 camera side
 timeout 2s
 enable player controls

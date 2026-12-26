@@ -22,7 +22,8 @@ import {
   type CreatureName,
   type CreaturePlacement,
 } from '../levels/creatures';
-import { CreatureRoute, type Obstacle } from '../levels/creatureRoutes';
+import { CreatureRoute, type Obstacle, type Point } from '../levels/creatureRoutes';
+import { Walk, findPath } from '../levels/findPath';
 import {
   addDebugItem,
   createDebugItem,
@@ -105,7 +106,7 @@ import { Fire, drawLogs } from './bonfire';
 import { MoundOutline } from './moundOutline';
 import { MusicNote } from './musicNote';
 import gameEventsText from '../gameEvents.txt?raw';
-import { parseGameEvents, type Instruction } from './gameEvents';
+import { parseGameEvents, type Corner, type Instruction } from './gameEvents';
 import type { Speaker } from './speakers';
 import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
@@ -204,6 +205,12 @@ type NoteName = (typeof NOTE_PROGRESSION)[number];
 const GAME_EVENTS = parseGameEvents(gameEventsText);
 /** How long a message of a game event takes to appear and to disappear, and how long it stays at least (milliseconds). */
 const EVENT_MESSAGE_TIME = { fadeIn: 800, stay: 5000, fadeOut: 800 };
+/** Distance between the player and someone who comes to talk, in pixels. */
+const TALK_DISTANCE = 18;
+/** How far someone in a game event goes around things on the way, in pixels. */
+const WALK_DETOUR = 60;
+/** Speed at which the walking pictures of a wandering character fit, in pixels per second. */
+const ACTOR_STEP_SPEED = 75;
 /** How many words an average adult reads silently in a minute. */
 const READING_SPEED = 238;
 /** Extra time to notice a new message before reading (milliseconds). */
@@ -491,7 +498,7 @@ interface CreaturePiece extends CreaturePlacement {
   home: CreaturePlacement;
   /** Decides about the way around, the same for all players. */
   seed: string;
-  route?: CreatureRoute;
+  route?: Pick<CreatureRoute, 'step'>;
   /** When the electric shock of the creature ends, on the clock of the game. */
   shockEnd?: number;
 }
@@ -638,6 +645,10 @@ export class MainScene extends Phaser.Scene {
   private cameraTarget?: 'side' | 'topDown';
   /** Whether the player can control the character. A game event can turn this off. */
   private hasControls = true;
+  /** What the game events wait for. */
+  private conditions: { isTrue: () => boolean; resolve: () => void }[] = [];
+  /** The characters who walked in during a game event, and the corners where they came from. */
+  private readonly actors = new Map<Speaker, { piece: CreaturePiece; from: Corner }>();
   /** How long the player has been standing still, in seconds. */
   private stillTime = 0;
   private lastOnGround = -Infinity;
@@ -689,7 +700,7 @@ export class MainScene extends Phaser.Scene {
     // The debug maps can have every creature. The other maps only have the ones of the groups.
     const creatures = isDebugMap(readMapSeed())
       ? (Object.keys(CREATURES) as CreatureName[])
-      : [...Object.values(INHABITANTS), ...(isSharedMap(readMapSeed()) ? [] : CHARACTERS)];
+      : [...Object.values(INHABITANTS), ...CHARACTERS];
     for (const name of creatures) {
       const { folder = 'Enemies', file, frameWidth, frameHeight, walk } = findCreature(name);
       const load = (key: string, path: string, width: number) =>
@@ -757,7 +768,7 @@ export class MainScene extends Phaser.Scene {
     this.connectFriend();
     // On a debug map, the player builds, and does not wait for a story.
     if (!this.debugMap) {
-      this.runInstructions(GAME_EVENTS.start);
+      void this.runInstructions(GAME_EVENTS.start);
     }
     this.showEventProblems();
     if (this.debugMap) {
@@ -2983,57 +2994,183 @@ export class MainScene extends Phaser.Scene {
       ? { x: player.x, height: this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y }
       : { x: player.x, feetY: player.y + FEET_OFFSET, height: this.height };
     if (note.touch(isInLane && note.isTouchedBy(visitor, PLAYER_BODY.width))) {
-      this.runInstructions(GAME_EVENTS.collect.get(note.step + 1) ?? GAME_EVENTS.collectOther, note);
+      void this.runInstructions(GAME_EVENTS.collect.get(note.step + 1) ?? GAME_EVENTS.collectOther, note);
     }
   }
 
-  /** Follows the instructions of an event in gameEvents.txt. The note is the one that the player collected, if any. */
-  private runInstructions(instructions: Instruction[], note?: MusicNote): void {
-    let lastMessage: string | undefined;
-    for (const [index, instruction] of instructions.entries()) {
-      switch (instruction.kind) {
-        case 'disappear':
-          note?.destroy();
-          if (this.note === note) {
-            this.note = undefined;
-          }
-          break;
-        case 'play':
-          if (note) {
-            this.playSound(NOTE_PROGRESSION[note.step], 1);
-          }
-          break;
-        case 'spawnNext':
-          if (note) {
-            this.note?.destroy();
-            this.createNote(note.step + 1);
-            this.showNote();
-          }
-          break;
-        case 'message':
-          if (lastMessage !== undefined) {
-            // Without a timeout in between, the next message waits until the player has read the last one.
-            this.time.delayedCall(EVENT_MESSAGE_TIME.fadeIn + readingTime(lastMessage), () =>
-              this.runInstructions(instructions.slice(index), note),
-            );
-            return;
-          }
-          lastMessage = instruction.text;
-          this.showEventMessage(instruction.text, instruction.speaker);
-          break;
-        case 'timeout':
-          this.time.delayedCall(instruction.seconds * 1000, () =>
-            this.runInstructions(instructions.slice(index + 1), note),
-          );
-          return;
-        case 'camera':
-          this.cameraTarget = instruction.view;
-          break;
-        case 'controls':
-          this.hasControls = instruction.isEnabled;
-          break;
+  /**
+   * Follows the instructions of an event in gameEvents.txt. The note is the one that the player collected,
+   * if any.
+   */
+  private async runInstructions(instructions: Instruction[], note?: MusicNote): Promise<void> {
+    const walkOn = instructions.find(({ kind }) => kind === 'walkOn');
+    // Someone who walks to the player is someone else. On a shared map, both characters have a player.
+    if (walkOn?.kind === 'walkOn' && walkOn.target !== this.character && !isSharedMap(this.seed)) {
+      this.swapCharacter();
+    }
+    let lastMessage: Promise<void> | undefined;
+    for (const instruction of instructions) {
+      if (instruction.kind === 'message') {
+        // Without a timeout in between, the next message waits until the player has read the last one.
+        await lastMessage;
+      }
+      const end = this.followInstruction(instruction, note);
+      if (instruction.kind === 'message') {
+        lastMessage = end;
+      }
+      if (instruction.kind === 'timeout') {
+        lastMessage = undefined;
+      }
+      if (instruction.isAwaited || instruction.kind === 'timeout') {
+        await end;
       }
     }
+  }
+
+  /** Starts one instruction. The result ends when the instruction has finished. */
+  private async followInstruction(instruction: Instruction, note?: MusicNote): Promise<void> {
+    switch (instruction.kind) {
+      case 'disappear':
+        note?.destroy();
+        if (this.note === note) {
+          this.note = undefined;
+        }
+        return;
+      case 'play': {
+        const name = note && NOTE_PROGRESSION[note.step];
+        if (name) {
+          this.playSound(name, 1);
+          await this.wait((this.cache.audio.get(name) as AudioBuffer | undefined)?.duration ?? 0);
+        }
+        return;
+      }
+      case 'spawnNext':
+        if (note) {
+          this.note?.destroy();
+          this.createNote(note.step + 1);
+          this.showNote();
+        }
+        return;
+      case 'message':
+        this.showEventMessage(instruction.text, instruction.speaker);
+        return this.wait((EVENT_MESSAGE_TIME.fadeIn + readingTime(instruction.text)) / 1000);
+      case 'timeout':
+        return this.wait(instruction.seconds);
+      case 'camera':
+        this.cameraTarget = instruction.view;
+        return this.until(() => !this.cameraTarget);
+      case 'controls':
+        this.hasControls = instruction.isEnabled;
+        return;
+      case 'walkOn':
+        return this.walkOn(instruction);
+      case 'walkOff':
+        return this.walkOff(instruction.walker);
+    }
+  }
+
+  private wait(seconds: number): Promise<void> {
+    return new Promise((resolve) => this.time.delayedCall(seconds * 1000, resolve));
+  }
+
+  /** Waits until a condition is true at the start of a frame. */
+  private until(isTrue: () => boolean): Promise<void> {
+    return new Promise((resolve) => this.conditions.push({ isTrue, resolve }));
+  }
+
+  /** Lets a character walk from outside a corner of the window to the side of the player. */
+  private async walkOn({ walker, from, side }: Extract<Instruction, { kind: 'walkOn' }>): Promise<void> {
+    // While the camera moves, the window has no corner on the map.
+    await this.until(() => !this.cameraTarget && (this.view === 'side' || this.view === 'topDown'));
+    this.leaveStage(walker);
+    const start = this.outsideCorner(from);
+    const piece = this.createCreature({ creature: walker, x: start.x, floorY: start.y }, walker);
+    this.actors.set(walker, { piece, from });
+    // The same character does not wander around at the same time.
+    if (this.wanderer?.creature === walker) {
+      const { image, shadow } = this.wanderer;
+      this.creatures = this.creatures.filter((creature) => creature !== this.wanderer);
+      image.setVisible(false);
+      shadow.setVisible(false);
+    }
+    this.addCreature(piece);
+
+    const feetY = this.view === 'side' ? this.mapFeetY : this.player.y + FEET_OFFSET;
+    const direction = side === 'right' ? 1 : -1;
+    const place = { x: this.player.x + direction * TALK_DISTANCE, y: feetY };
+    for (let extra = 0; extra < 2 * TILE && !this.isFloorFree(place.x, place.y); extra += 2) {
+      place.x = this.player.x + direction * (TALK_DISTANCE + extra);
+    }
+    await this.walkTo(piece, place);
+    if (this.actors.get(walker)?.piece === piece) {
+      // Looks at the player. The artwork faces left.
+      piece.image.setFlipX(side === 'left');
+    }
+  }
+
+  /** Lets a character leave through the corner where the character came from. */
+  private async walkOff(walker: Speaker): Promise<void> {
+    const actor = this.actors.get(walker);
+    if (!actor) {
+      return;
+    }
+    await this.walkTo(actor.piece, this.outsideCorner(actor.from));
+    if (this.actors.get(walker) === actor) {
+      this.leaveStage(walker);
+    }
+  }
+
+  private async walkTo(piece: CreaturePiece, place: Point): Promise<void> {
+    const start = { x: piece.x, y: piece.floorY };
+    const area = {
+      left: Math.min(start.x, place.x) - WALK_DETOUR,
+      right: Math.max(start.x, place.x) + WALK_DETOUR,
+      top: Math.max(Math.min(start.y, place.y) - WALK_DETOUR, PLAYER_BODY.height),
+      bottom: Math.min(Math.max(start.y, place.y) + WALK_DETOUR, MAP_SIZE),
+    };
+    const walk = new Walk(findPath(start, place, area, (x, y) => this.isFloorFree(x, y)), WALK_SPEED);
+    piece.route = walk;
+    // The legs keep up with the speed.
+    piece.image.anims.timeScale = WALK_SPEED / ACTOR_STEP_SPEED;
+    await walk.end;
+    if (piece.route === walk) {
+      piece.image.anims.timeScale = 1;
+    }
+  }
+
+  /** A place on the map just outside a corner of the window. In the side view, everybody is in the lane. */
+  private outsideCorner({ vertical, horizontal }: Corner): Point {
+    const { scrollX, scrollY } = this.cameras.main;
+    const { view } = this.phoneZoom;
+    const x = scrollX + (horizontal === 'left' ? view.x - TILE : view.right + TILE);
+    if (this.view === 'side') {
+      return { x, y: this.mapFeetY };
+    }
+    const top = this.view === 'topDown' ? scrollY : this.topDownScroll;
+    return { x, y: top + (vertical === 'top' ? view.y + 2 * TILE : view.bottom - TILE / 2) };
+  }
+
+  /** Takes a character of a game event off the map, and lets the character wander around again. */
+  private leaveStage(walker: Speaker): void {
+    const actor = this.actors.get(walker);
+    if (!actor) {
+      return;
+    }
+    this.actors.delete(walker);
+    this.creatures = this.creatures.filter((creature) => creature !== actor.piece);
+    actor.piece.image.destroy();
+    actor.piece.shadow.destroy();
+    if (this.wanderer && !this.creatures.includes(this.wanderer)) {
+      this.addCreature(this.wanderer);
+    }
+  }
+
+  /** Adds a creature to the current view. */
+  private addCreature(piece: CreaturePiece): void {
+    const isNorth = piece.floorY < this.laneTop;
+    piece.band = isNorth ? 'above' : piece.floorY < this.laneTop + LANE_HEIGHT ? 'inside' : 'below';
+    this.creatures = [...this.creatures, piece];
+    this.showCreature(piece);
   }
 
   /** Moves the camera for a game event, and keeps the keys up while the player has no controls. */
@@ -3043,6 +3180,15 @@ export class MainScene extends Phaser.Scene {
     } else if (this.cameraTarget) {
       // Does nothing while the view still changes or the player falls, so the next frame tries again.
       this.changeView();
+    }
+    const { conditions } = this;
+    this.conditions = [];
+    for (const condition of conditions) {
+      if (condition.isTrue()) {
+        condition.resolve();
+      } else {
+        this.conditions.push(condition);
+      }
     }
     if (!this.hasControls) {
       const keys = [this.cursors, this.wasd, this.gamepad.keys].flatMap((group) => Object.values(group));
@@ -3657,15 +3803,20 @@ export class MainScene extends Phaser.Scene {
   }
 
   private changeCharacter(): void {
+    this.swapCharacter();
+    // On a shared map, the characters depend on who comes first.
+    if (!isSharedMap(this.seed)) {
+      saveCharacter(this.character);
+    }
+  }
+
+  /** Swaps the character of the player and the one who wanders around. */
+  private swapCharacter(): void {
     if (this.wanderer) {
       this.wanderer.creature = this.character;
       this.createCreatureAnimations(this.character);
     }
     this.setLook(otherCharacter(this.character), this.isBlue);
-    // On a shared map, the characters depend on who comes first.
-    if (!isSharedMap(this.seed)) {
-      saveCharacter(this.character);
-    }
   }
 
   /** Changes the character and the cape in every picture of the player. */

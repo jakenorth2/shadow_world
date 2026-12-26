@@ -1,16 +1,30 @@
 import { ORDINALS, SPAWN_NEXT, countMistakes, suggestEvent, suggestInstruction } from './eventSuggestions.ts';
 import { isSpeaker, type Speaker } from './speakers.ts';
 
+/** A corner of the window. */
+export interface Corner {
+  vertical: 'top' | 'bottom';
+  horizontal: 'left' | 'right';
+}
+
 /** One line of an event in gameEvents.txt. */
-export type Instruction =
+export type Instruction = Action & {
+  /** Whether the line ends with "->", so that the next line waits until this one has finished. */
+  isAwaited: boolean;
+};
+
+type Action =
   | { kind: 'disappear' | 'play' | 'spawnNext' }
   | { kind: 'message'; text: string; speaker?: Speaker }
   | { kind: 'timeout'; seconds: number }
   | { kind: 'camera'; view: 'side' | 'topDown' }
-  | { kind: 'controls'; isEnabled: boolean };
+  | { kind: 'controls'; isEnabled: boolean }
+  /** The target is the character of the player. */
+  | { kind: 'walkOn'; walker: Speaker; from: Corner; side: 'left' | 'right'; target: Speaker }
+  | { kind: 'walkOff'; walker: Speaker };
 
 /** The instructions that are about the note that the player collected. */
-const NOTE_KINDS: Instruction['kind'][] = ['disappear', 'play', 'spawnNext'];
+const NOTE_KINDS: Action['kind'][] = ['disappear', 'play', 'spawnNext'];
 
 export interface GameEvents {
   /** What happens when the game starts. */
@@ -62,15 +76,18 @@ export function parseGameEvents(text: string): GameEvents {
       }
       return;
     }
-    const instruction = parseInstruction(line);
+    const isAwaited = /->$/.test(line);
+    const words = line.replace(/\s*->$/, '');
+    const instruction = parseInstruction(words);
     if (!instruction) {
-      report(didYouMean(suggestInstruction(line)));
+      const suggestion = suggestInstruction(words);
+      report(didYouMean(suggestion && isAwaited ? `${suggestion} ->` : suggestion));
     } else if (!event) {
       report('This instruction needs an event above it.');
     } else if (event === 'start' && NOTE_KINDS.includes(instruction.kind)) {
       report('No note has been collected when the game starts.');
     } else {
-      instructions.push(instruction);
+      instructions.push({ ...instruction, isAwaited });
     }
   });
   return events;
@@ -92,7 +109,7 @@ function findEvent(line: string): string | undefined {
   return count ? String(count) : undefined;
 }
 
-function parseInstruction(line: string): Instruction | undefined {
+function parseInstruction(line: string): Action | undefined {
   const speech = /^(\w*)\s*:?\s*"(.*)"$/.exec(line);
   if (speech) {
     const word = speech[1].toLowerCase();
@@ -107,6 +124,23 @@ function parseInstruction(line: string): Instruction | undefined {
   if (timeout) {
     const isMinutes = timeout[2].toLowerCase().startsWith('m');
     return { kind: 'timeout', seconds: Number(timeout[1]) * (isMinutes ? 60 : 1) };
+  }
+  const walkOn =
+    /^(\w+) walks? from (?:the )?(top|bottom) (left|right)(?: corner)?(?: of)?(?: the)?(?: window)? to (?:the )?(left|right) side of (\w+)$/i
+      .exec(line)
+      ?.slice(1)
+      .map((word) => word.toLowerCase());
+  if (walkOn) {
+    const [walker, vertical, horizontal, side, target] = walkOn;
+    const isKnown = isSpeaker(walker) && isSpeaker(target) && walker !== target;
+    return isKnown
+      ? { kind: 'walkOn', walker, from: { vertical, horizontal } as Corner, side: side as Corner['horizontal'], target }
+      : undefined;
+  }
+  const walkOff = /^(\w+) walks? off (?:the )?camera from the direction (?:she|he|they) came(?: from)?$/i.exec(line);
+  if (walkOff) {
+    const walker = walkOff[1].toLowerCase();
+    return isSpeaker(walker) ? { kind: 'walkOff', walker } : undefined;
   }
   switch (line.toLowerCase()) {
     case 'note disappears':

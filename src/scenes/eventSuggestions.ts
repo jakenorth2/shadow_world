@@ -20,6 +20,8 @@ const INSTRUCTIONS = [
   'enable player controls',
   ...TALKERS.map((word) => `${word} "Any text"`),
   'timeout 5s',
+  'celia walk from bottom right window to right side of mack',
+  'celia walks off camera from the direction she came',
 ];
 /** A line with more typing mistakes than this could mean anything. */
 const MOST_MISTAKES = 3;
