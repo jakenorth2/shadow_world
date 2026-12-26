@@ -1549,6 +1549,17 @@ export class MainScene extends Phaser.Scene {
     return top;
   }
 
+  /** Shows everything that is new on the map in the current view, without moving the camera. */
+  private refreshView(): void {
+    const camera = this.cameras.main;
+    const { scrollX, scrollY } = camera;
+    const { x, y, width, height } = camera.getBounds();
+    this.applyTilt(this.tilt);
+    camera.setBounds(x, y, width, height);
+    // The bounds of the tilt can push the camera away.
+    camera.setScroll(scrollX, scrollY);
+  }
+
   /** Places everything except the player for a camera tilt from 0 (side) to 1 (top-down). */
   private applyTilt(tilt: number): void {
     const { height } = this.scale;
@@ -3874,9 +3885,7 @@ export class MainScene extends Phaser.Scene {
     // The collider keeps looking at the same list.
     this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
     this.selectLane(laneAt(this.laneTop));
-    const { x, y, width, height } = this.cameras.main.getBounds();
-    this.applyTilt(this.tilt);
-    this.cameras.main.setBounds(x, y, width, height);
+    this.refreshView();
     if (added.length > 0) {
       this.makeRoomForPlayer();
     }
