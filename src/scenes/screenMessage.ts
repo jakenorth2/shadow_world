@@ -12,7 +12,6 @@ const STYLE = `
 const FONT_SIZE = 10;
 /** A touch of softness, so that the letters fit in with the pixel art. 0 is completely sharp. */
 const BLUR = 0.25;
-const TOP = 6;
 const PADDING = { x: 14, y: 4 };
 /** Width of every message, compared to the part of the game that is in the window. */
 const WIDTH_SHARE = 0.75;
@@ -22,6 +21,10 @@ const PORTRAIT_SCALE = 4;
 const PORTRAIT_HEIGHT = 11;
 /** The message of a speaker is at least this high. The hair of the speaker sticks out above the message. */
 const SPEECH_HEIGHT = 38;
+/** Room between the hair of a speaker and the top of the game. */
+const PORTRAIT_MARGIN = 4;
+/** Room above every message, with enough space for the hair. */
+const TOP = PORTRAIT_HEIGHT * PORTRAIT_SCALE - SPEECH_HEIGHT + PORTRAIT_MARGIN;
 
 /**
  * A message at the top of the screen. The browser draws the message above the game, because the picture
