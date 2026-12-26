@@ -550,6 +550,8 @@ export class MainScene extends Phaser.Scene {
   /** The neighborhoods and the cemeteries. */
   private sceneryGroups: SceneryPlacement[][] = [];
   private note?: MusicNote;
+  /** The collected notes that are still fading out. */
+  private fadingNotes: MusicNote[] = [];
   private isFriendAtNote = false;
   /** The character that the player does not play, who wanders around while the player is alone. */
   private wanderer?: CreaturePiece;
@@ -2985,10 +2987,10 @@ export class MainScene extends Phaser.Scene {
   /** Lets the music note float, and starts the event of the note when the player walks over the note. */
   private updateNote(): void {
     const { note, player } = this;
+    this.showNote();
     if (!note) {
       return;
     }
-    this.showNote();
     const isSide = this.view === 'side';
     if (!isSide && this.view !== 'topDown') {
       return;
@@ -3040,6 +3042,8 @@ export class MainScene extends Phaser.Scene {
           this.note = undefined;
         }
         return;
+      case 'fadeOut':
+        return this.fadeOutNote(instruction.seconds, note);
       case 'play': {
         const name = note && NOTE_PROGRESSION[note.step];
         if (name) {
@@ -3071,6 +3075,18 @@ export class MainScene extends Phaser.Scene {
       case 'walkOff':
         return this.walkOff(instruction.walker);
     }
+  }
+
+  /** Lets a collected note fade out. Nobody can collect the note again in the meantime. */
+  private async fadeOutNote(seconds: number, note?: MusicNote): Promise<void> {
+    if (!note || this.note !== note) {
+      return;
+    }
+    this.note = undefined;
+    this.fadingNotes.push(note);
+    await note.fadeOut(seconds);
+    this.fadingNotes = this.fadingNotes.filter((other) => other !== note);
+    note.destroy();
   }
 
   private wait(seconds: number): Promise<void> {
@@ -3220,10 +3236,11 @@ export class MainScene extends Phaser.Scene {
 
   /** Places the music note for the current camera tilt, in the same way as a creature. */
   private showNote(): void {
-    const { note, tilt } = this;
-    if (!note) {
-      return;
-    }
+    [...this.fadingNotes, ...(this.note ? [this.note] : [])].forEach((note) => this.placeNote(note));
+  }
+
+  private placeNote(note: MusicNote): void {
+    const { tilt } = this;
     const { floorY } = note;
     const isAbove = floorY < this.laneTop;
     const isInside = !isAbove && floorY < this.laneTop + LANE_HEIGHT;

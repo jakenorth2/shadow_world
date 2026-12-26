@@ -11,6 +11,7 @@
 #
 # Instructions:
 #   note disappears
+#   note fades out                          (over 2 seconds; or with a time: note fades out 5s)
 #   note plays
 #   next whole note in note progression spawns in game
 #   msg "Any text"                          (or message: "Any text", or only "Any text")

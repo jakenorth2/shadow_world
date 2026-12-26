@@ -15,6 +15,7 @@ export type Instruction = Action & {
 
 type Action =
   | { kind: 'disappear' | 'play' | 'spawnNext' }
+  | { kind: 'fadeOut'; seconds: number }
   | { kind: 'message'; text: string; speaker?: Speaker }
   | { kind: 'timeout'; seconds: number }
   | { kind: 'camera'; view: 'side' | 'topDown' }
@@ -23,8 +24,10 @@ type Action =
   | { kind: 'walkOn'; walker: Speaker; from: Corner; side: 'left' | 'right'; target: Speaker }
   | { kind: 'walkOff'; walker: Speaker };
 
+/** How many seconds something takes to fade out, when the instruction does not have a time. */
+const FADE_OUT_TIME = 2;
 /** The instructions that are about the note that the player collected. */
-const NOTE_KINDS: Action['kind'][] = ['disappear', 'play', 'spawnNext'];
+const NOTE_KINDS: Action['kind'][] = ['disappear', 'fadeOut', 'play', 'spawnNext'];
 
 export interface GameEvents {
   /** What happens when the game starts. */
@@ -109,6 +112,12 @@ function findEvent(line: string): string | undefined {
   return count ? String(count) : undefined;
 }
 
+/** Reads a time such as "5s", "10 seconds" or "1m", in seconds. */
+function parseTime(text: string): number | undefined {
+  const [, time, unit] = /^(\d+(?:\.\d+)?)\s*(s|seconds?|m|minutes?)$/i.exec(text) ?? [];
+  return time ? Number(time) * (/^m/i.test(unit) ? 60 : 1) : undefined;
+}
+
 function parseInstruction(line: string): Action | undefined {
   const speech = /^(\w*)\s*:?\s*"(.*)"$/.exec(line);
   if (speech) {
@@ -120,10 +129,15 @@ function parseInstruction(line: string): Action | undefined {
     const isMessage = !word || word === 'msg' || countMistakes(word, 'message') <= 1;
     return isMessage ? { kind: 'message', text: speech[2] } : undefined;
   }
-  const timeout = /^timeout (\d+(?:\.\d+)?)\s*(s|seconds?|m|minutes?)$/i.exec(line);
+  const timeout = /^timeout (.+)$/i.exec(line);
   if (timeout) {
-    const isMinutes = timeout[2].toLowerCase().startsWith('m');
-    return { kind: 'timeout', seconds: Number(timeout[1]) * (isMinutes ? 60 : 1) };
+    const seconds = parseTime(timeout[1]);
+    return seconds === undefined ? undefined : { kind: 'timeout', seconds };
+  }
+  const fadeOut = /^note fades? out(?: (?:over |in |for )?(.+))?$/i.exec(line);
+  if (fadeOut) {
+    const seconds = fadeOut[1] ? parseTime(fadeOut[1]) : FADE_OUT_TIME;
+    return seconds === undefined ? undefined : { kind: 'fadeOut', seconds };
   }
   const walkOn =
     /^(\w+) walks? from (?:the )?(top|bottom) (left|right)(?: corner)?(?: of)?(?: the)?(?: window)? to (?:the )?(left|right) side of (\w+)$/i

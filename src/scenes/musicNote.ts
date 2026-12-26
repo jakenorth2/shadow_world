@@ -48,6 +48,8 @@ export class MusicNote {
   private readonly image: Phaser.GameObjects.Image;
   private readonly outline: Phaser.GameObjects.Image;
   private isTouched = false;
+  /** From 1, completely visible, to 0. */
+  private visibility = 1;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -82,7 +84,8 @@ export class MusicNote {
   }
 
   /** Shows the note for the current camera tilt. The outline and the shadow belong to the view from above. */
-  show({ groundY, heightShare, tilt, alpha, depth, isVisible }: NotePlace): void {
+  show({ groundY, heightShare, tilt, alpha: fullAlpha, depth, isVisible }: NotePlace): void {
+    const alpha = fullAlpha * this.visibility;
     const turn = (this.scene.time.now / 1000 / FLOAT_TIME) * 2 * Math.PI;
     const height = (RISE * (1 - Math.cos(turn))) / 2;
     const y = Math.round(groundY - height * heightShare);
@@ -95,7 +98,7 @@ export class MusicNote {
     this.shadow
       .setPosition(this.x, Math.round(groundY) - 1)
       .setScale(1 - (0.4 * height) / RISE, tilt)
-      .setAlpha(Math.min(alpha, tilt))
+      .setAlpha(Math.min(fullAlpha, tilt) * this.visibility)
       .setVisible(isVisible && tilt > 0);
   }
 
@@ -107,6 +110,19 @@ export class MusicNote {
       height > -REACH &&
       height < RISE
     );
+  }
+
+  /** Lets the note become transparent, from how visible the note is now. The result ends when the note is gone. */
+  fadeOut(seconds: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.scene.tweens.addCounter({
+        from: this.visibility,
+        to: 0,
+        duration: seconds * 1000,
+        onUpdate: (tween) => (this.visibility = tween.getValue() ?? 0),
+        onComplete: () => resolve(),
+      });
+    });
   }
 
   destroy(): void {

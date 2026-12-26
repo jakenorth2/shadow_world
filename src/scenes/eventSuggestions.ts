@@ -12,6 +12,7 @@ const EVENTS = [
 const TALKERS = ['message', 'msg', ...Object.keys(SPEAKERS)];
 const INSTRUCTIONS = [
   'note disappears',
+  'note fades out',
   'note plays',
   SPAWN_NEXT,
   'camera side',
