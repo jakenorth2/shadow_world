@@ -381,6 +381,8 @@ const NOTICES: Partial<Record<ConnectionStatus, string>> = {
 const DEBUG_COLOR = 0x00ffff;
 
 /** Explanation of the controls at the start of the level. */
+/** Whether the player can switch between Mack and Celia. */
+const CAN_CHANGE_CHARACTER: boolean = false;
 const HINTS = {
   keyboard: [
     'Arrows or WASD: walk',
@@ -388,7 +390,7 @@ const HINTS = {
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, up to twice more in the air',
     'E: electric orb',
-    'Q: change view, C: change character',
+    `Q: change view${CAN_CHANGE_CHARACTER ? ', C: change character' : ''}`,
   ],
   gamepad: [
     'Left stick or D-pad: walk',
@@ -396,11 +398,11 @@ const HINTS = {
     'B: dash',
     'A: jump, up to twice more in the air',
     'Shoulder buttons: electric orb',
-    'Y: change view, small left button: change character',
+    `Y: change view${CAN_CHANGE_CHARACTER ? ', small left button: change character' : ''}`,
   ],
   touch: [
     'Touch the bottom left: walk, twice: dash',
-    'Above that: change view, on the right: change character',
+    `Above that: change view${CAN_CHANGE_CHARACTER ? ', on the right: change character' : ''}`,
     'Bottom right, inner half: run',
     'Bottom right, outer half: jump, up to 3 times',
     'Top right corner, held upright the middle: electric orb',
@@ -739,7 +741,7 @@ export class MainScene extends Phaser.Scene {
     this.createInhabitants();
     this.createNote(0);
     // On a shared map, the first player starts as Mack. The second player gets the other character.
-    this.character = isSharedMap(seed) ? 'mack' : loadCharacter();
+    this.character = isSharedMap(seed) || !CAN_CHANGE_CHARACTER ? 'mack' : loadCharacter();
     this.hasMetFriend = false;
     this.createWanderer();
     this.createDebugLayer();
@@ -841,7 +843,9 @@ export class MainScene extends Phaser.Scene {
       keys.forEach((key) => key.on('down', () => this.hasControls && action()));
     onPress([shock, keyboard.addKey('E')], () => this.castOrb());
     onPress([changeView, keyboard.addKey('Q')], () => this.changeView());
-    onPress([changeCharacter, keyboard.addKey('C')], () => this.changeCharacter());
+    if (CAN_CHANGE_CHARACTER) {
+      onPress([changeCharacter, keyboard.addKey('C')], () => this.changeCharacter());
+    }
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }

@@ -86,14 +86,13 @@ same list, so a script with a mistake is never published.
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
 | Electric orb, which shocks creatures | E | Top right corner. Held upright: the middle, below the game | A shoulder button |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
-| Play the other character | C | Right side, above the jumping area | View (Share, or the small button on the left) |
 
 After a dash, an orange-red color covers the player and fades for 3 seconds. The next dash is possible when
 the color is gone. The electric orb has the same cooldown, with a blue color.
 
-In single player, the other character wanders around somewhere on the map, except on the debug maps. The `C`
-key swaps the two. The browser remembers the character. On a map for two players, nobody wanders around: the
-first player starts as Mack and the second player as Celia, and the `C` key only changes the own character.
+In single player, the other character wanders around somewhere on the map, except on the debug maps. On a map
+for two players, nobody wanders around: the first player is Mack and the second player is Celia. Switching between the
+characters is turned off, with `CAN_CHANGE_CHARACTER` in `src/scenes/MainScene.ts`.
 
 The touch areas are invisible, and are off while a controller is connected.
 
