@@ -125,4 +125,5 @@ The repaired house in `public/assets/House/` is a changed copy of a house by Alb
 Mack's files in `public/assets/Mack/` had the name `player` in the original artwork. The portrait
 `mack_portrait.png` is the top of the first picture in `mack_idle.png`, mirrored.
 
-Celia in `public/assets/Celia/` follows a sketch by Jacob North.
+Celia in `public/assets/Celia/` follows a sketch by Jacob North. The portrait
+`celia_portrait.png` is the top of the first picture in `celia_idle.png`, mirrored.

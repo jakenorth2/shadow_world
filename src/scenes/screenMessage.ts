@@ -16,8 +16,10 @@ const TOP = 6;
 const PADDING = { x: 14, y: 4 };
 /** Width of every message, compared to the part of the game that is in the window. */
 const WIDTH_SHARE = 0.75;
-/** Size of a portrait, four times as large as the character in the game. Half of it is outside the left edge. */
-const PORTRAIT = { width: 4 * 8, height: 4 * 11 };
+/** A portrait is this many times as large as the character in the game. */
+const PORTRAIT_SCALE = 4;
+/** Height of every portrait picture, in pixels. */
+const PORTRAIT_HEIGHT = 11;
 /** The message of a speaker is at least this high. The hair of the speaker sticks out above the message. */
 const SPEECH_HEIGHT = 38;
 
@@ -31,6 +33,7 @@ export class ScreenMessage {
   private readonly portrait = document.createElement('img');
   private readonly style = document.createElement('style');
   private timer?: number;
+  private speaker?: Speaker;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -68,6 +71,7 @@ export class ScreenMessage {
   ): void {
     window.clearTimeout(this.timer);
     this.text.textContent = text;
+    this.speaker = speaker;
     this.root.classList.toggle('speech', speaker !== undefined);
     this.portrait.hidden = !speaker;
     if (speaker) {
@@ -97,8 +101,9 @@ export class ScreenMessage {
     const pixel = area.width / this.gameWidth;
     // Whole pixels of the screen keep the letters sharp.
     const size = (value: number) => `${Math.round(value * pixel)}px`;
+    const portraitWidth = this.speaker ? SPEAKERS[this.speaker].width * PORTRAIT_SCALE : 0;
     // The part of the portrait on each side of the left edge.
-    const half = this.portrait.hidden ? 0 : PORTRAIT.width / 2;
+    const half = portraitWidth / 2;
     Object.assign(this.root.style, {
       left: `${Math.round(left + ((1 - WIDTH_SHARE) / 2) * (right - left))}px`,
       top: `${Math.round(Math.max(area.top, 0) + TOP * pixel)}px`,
@@ -110,8 +115,8 @@ export class ScreenMessage {
     this.text.style.filter = `blur(${(BLUR * pixel).toFixed(2)}px)`;
     Object.assign(this.portrait.style, {
       left: size(-half),
-      width: size(PORTRAIT.width),
-      height: size(PORTRAIT.height),
+      width: size(portraitWidth),
+      height: size(PORTRAIT_HEIGHT * PORTRAIT_SCALE),
     });
   };
 }

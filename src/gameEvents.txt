@@ -15,7 +15,7 @@
 #   next whole note in note progression spawns in game
 #   msg "Any text"                          (or message: "Any text", or only "Any text")
 #   timeout 5s                              (waits before the lines below it; 5s is 5 seconds, 1m is 1 minute)
-#   mack "Any text"                         (Mack says the text, and his portrait shows)
+#   mack "Any text"                         (or celia "Any text"; the character says the text, and the portrait shows)
 #   camera side                             (or camera top down)
 #   disable player controls                 (until: enable player controls)
 #
