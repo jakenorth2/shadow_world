@@ -134,7 +134,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
     title: 'Bandits',
     options: creatureOptions({ banditArcher: 'archer', banditSpearman: 'spearman' }),
   },
-  { title: 'People', options: creatureOptions({ girl: 'girl' }) },
+  { title: 'People', options: creatureOptions({ celia: 'Celia' }) },
 ];
 /** The kind of an item is the title and the label from the menu. */
 const ITEM_TYPES = new Map<string, ItemType>(
@@ -350,7 +350,9 @@ export function parseDebugMap(data: unknown, sizes: MapSizes): DebugMap | undefi
   }
   let checked: DebugItem[] = [];
   for (const entry of items.slice(0, MAX_ITEMS)) {
-    const { kind, x, y } = (entry ?? {}) as Record<keyof DebugItem, unknown>;
+    const { kind: savedKind, x, y } = (entry ?? {}) as Record<keyof DebugItem, unknown>;
+    // Maps from before Celia had a name.
+    const kind = savedKind === 'People/girl' ? 'People/Celia' : savedKind;
     if (typeof kind !== 'string' || !ITEM_TYPES.has(kind)) {
       continue;
     }

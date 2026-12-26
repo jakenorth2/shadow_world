@@ -12,7 +12,7 @@ export const playerTextureKey = (character: Character, animation: string, isBlue
 export const outlineTextureKey = (character: Character, animation: string) =>
   `${character}Outline-${animation}`;
 
-/** Copies a sprite sheet of a character, with a blue cape. The bow of the girl changes too. */
+/** Copies a sprite sheet of a character, with a blue cape. The bow of Celia changes too. */
 export function createBlueTexture(
   scene: Phaser.Scene,
   character: Character,

@@ -683,8 +683,8 @@ export class MainScene extends Phaser.Scene {
         const path = `assets/Mack/Sprite Sheet/mack_${key}.png`;
         this.load.spritesheet(playerTextureKey('mack', key, false), path, PLAYER_FRAME);
       }
-      const path = `assets/Girl/girl_${key}.png`;
-      this.load.spritesheet(playerTextureKey('girl', key, false), path, PLAYER_FRAME);
+      const path = `assets/Celia/celia_${key}.png`;
+      this.load.spritesheet(playerTextureKey('celia', key, false), path, PLAYER_FRAME);
     }
     // The debug maps can have every creature. The other maps only have the ones of the groups.
     const creatures = isDebugMap(readMapSeed())

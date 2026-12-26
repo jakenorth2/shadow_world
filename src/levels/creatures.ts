@@ -126,11 +126,11 @@ export const CREATURES = {
     speed: 24,
     walk: { file: 'Enemy 8/2_enemy_8_walk', frameRate: 8 },
   },
-  girl: {
-    folder: 'Girl', file: 'girl_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
+  celia: {
+    folder: 'Celia', file: 'celia_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
     middle: 32, width: 8, height: 17, shadow: { width: 11, height: 5 },
     speed: 28,
-    walk: { file: 'girl_walk', frameRate: 8 },
+    walk: { file: 'celia_walk', frameRate: 8 },
   },
   mack: {
     folder: 'Mack/Sprite Sheet', file: 'mack_idle', frameWidth: 64, frameHeight: 48, frameRate: 3,
