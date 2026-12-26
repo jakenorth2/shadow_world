@@ -370,6 +370,8 @@ const HIDING_SCENERY: readonly SceneryName[] = [
   'smallPine',
   'pillar',
 ];
+/** Scenery without the dirt around the foot in the top-down view. Add more names here. */
+const SCENERY_WITHOUT_DIRT: readonly SceneryName[] = ['tent', 'cello'];
 /** How far a piece sinks into the ground in the side view, which hides an uneven bottom, in pixels. */
 const SIDE_VIEW_SINK: Partial<Record<SceneryName, number>> = { tent: 8, cello: 1 };
 /** Size of the friend in the side view while the friend walks behind or in front of a pit. */
@@ -1742,7 +1744,7 @@ export class MainScene extends Phaser.Scene {
         .setScale(scale, scale * tilt)
         .setAlpha(Math.min(alpha, tilt))
         .setDepth(image.depth + (frame === 'bonfire' ? -0.0003 : 0.0002))
-        .setVisible(tilt > 0);
+        .setVisible(tilt > 0 && !SCENERY_WITHOUT_DIRT.includes(frame));
       // The ground of the side view covers the dirt beside the pit.
       piece.hangingDirt
         ?.setPosition(image.x - HANGING_ROOM.side, image.y)
