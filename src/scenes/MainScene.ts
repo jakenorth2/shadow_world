@@ -24,6 +24,7 @@ import {
 } from '../levels/creatures';
 import { CreatureRoute, type Obstacle, type Point } from '../levels/creatureRoutes';
 import { Walk, findPath } from '../levels/findPath';
+import { AirDash, SideWalk, type Position } from '../levels/sideMoves';
 import {
   addDebugItem,
   createDebugItem,
@@ -106,7 +107,7 @@ import { Fire, drawLogs } from './bonfire';
 import { MoundOutline } from './moundOutline';
 import { MusicNote } from './musicNote';
 import gameEventsText from '../gameEvents.txt?raw';
-import { parseGameEvents, type Corner, type Instruction } from './gameEvents';
+import { parseGameEvents, type Corner, type Instruction, type Side } from './gameEvents';
 import type { Speaker } from './speakers';
 import { PitShape } from './pitShape';
 import { createBoards, createHorizontalBoards } from './createBoards';
@@ -207,6 +208,8 @@ const GAME_EVENTS = parseGameEvents(gameEventsText);
 const EVENT_MESSAGE_TIME = { fadeIn: 800, stay: 5000, fadeOut: 800 };
 /** Distance between the player and someone who comes to talk, in pixels. */
 const TALK_DISTANCE = 18;
+/** How high above the ground someone dashes in during a game event, in pixels. */
+const AIR_DASH_HEIGHT = 50;
 /** How far someone in a game event goes around things on the way, in pixels. */
 const WALK_DETOUR = 60;
 /** Speed at which the walking pictures of a wandering character fit, in pixels per second. */
@@ -500,7 +503,11 @@ interface CreaturePiece extends CreaturePlacement {
   home: CreaturePlacement;
   /** Decides about the way around, the same for all players. */
   seed: string;
-  route?: Pick<CreatureRoute, 'step'>;
+  route?: { step(from: Point, time: number, seconds: number): Position };
+  /** Height of the feet above the flat ground, for a character in a game event. */
+  lift?: number;
+  /** A character in a game event, who is in front of the scenery in the side view. */
+  isActor?: boolean;
   /** When the electric shock of the creature ends, on the clock of the game. */
   shockEnd?: number;
 }
@@ -2835,8 +2842,16 @@ export class MainScene extends Phaser.Scene {
       const isWalking = next.x !== x || next.y !== floorY;
       piece.x = next.x;
       piece.floorY = next.y;
+      piece.lift = next.lift;
       if (next.x !== x) {
         image.setFlipX(next.x > x);
+      }
+      if (next.isInAir) {
+        // Only the characters can jump, with the same picture as the player.
+        image.stop();
+        image.setTexture(playerTextureKey(creature as Character, 'jump', false), 0).setOrigin(0.5, 1);
+        this.showCreature(piece);
+        continue;
       }
       const { frameWidth, middle, walk } = findCreature(creature);
       const usesWalk = walk !== undefined && isWalking;
@@ -2884,7 +2899,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Places the picture and the shadow of a creature for the current camera tilt. */
-  private showCreature({ creature, image, shadow, x, floorY, band }: CreaturePiece): void {
+  private showCreature({ creature, image, shadow, x, floorY, band, lift = 0, isActor }: CreaturePiece): void {
     const { tilt } = this;
     // The same as the raised ground: the lanes farther south leave through the bottom.
     const groundY =
@@ -2898,10 +2913,14 @@ export class MainScene extends Phaser.Scene {
     image
       .setPosition(
         Math.round(x),
-        Math.round(groundY - hover * Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt)),
+        Math.round(groundY - (hover + lift) * Phaser.Math.Linear(1, HEIGHT_FROM_ABOVE, tilt)),
       )
       .setAlpha(alpha)
-      .setDepth((isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000)
+      .setDepth(
+        isActor && tilt === 0
+          ? DEPTH.sidePlayer - 0.005
+          : (isNear ? DEPTH.nearScenery : DEPTH.standing) + floorY / 1000,
+      )
       .setVisible(band === 'inside' || tilt > 0);
     shadow
       .setPosition(Math.round(x), Math.round(groundY) - 1)
@@ -3009,13 +3028,22 @@ export class MainScene extends Phaser.Scene {
    * if any.
    */
   private async runInstructions(instructions: Instruction[], note?: MusicNote): Promise<void> {
-    const walkOn = instructions.find(({ kind }) => kind === 'walkOn');
-    // Someone who walks to the player is someone else. On a shared map, both characters have a player.
-    if (walkOn?.kind === 'walkOn' && walkOn.target !== this.character && !isSharedMap(this.seed)) {
+    // Someone who comes to the player is someone else. On a shared map, both characters have a player.
+    const isForOther = instructions.some(
+      (instruction) =>
+        (instruction.kind === 'walkOn' || instruction.kind === 'dashOn') && instruction.target !== this.character,
+    );
+    if (isForOther && !isSharedMap(this.seed)) {
       this.swapCharacter();
     }
     let lastMessage: Promise<void> | undefined;
-    for (const instruction of instructions) {
+    for (let index = 0; index < instructions.length; index++) {
+      const instruction = instructions[index];
+      if (instruction.kind === 'if') {
+        await this.untilStill();
+        index += this.view === instruction.view ? 0 : instruction.length;
+        continue;
+      }
       if (instruction.kind === 'message') {
         // Without a timeout in between, the next message waits until the player has read the last one.
         await lastMessage;
@@ -3072,8 +3100,10 @@ export class MainScene extends Phaser.Scene {
         return;
       case 'walkOn':
         return this.walkOn(instruction);
+      case 'dashOn':
+        return this.dashOn(instruction);
       case 'walkOff':
-        return this.walkOff(instruction.walker);
+        return this.walkOff(instruction.walker, instruction.to);
     }
   }
 
@@ -3098,13 +3128,60 @@ export class MainScene extends Phaser.Scene {
     return new Promise((resolve) => this.conditions.push({ isTrue, resolve }));
   }
 
+  /** Waits until the camera does not move, because the window has no fixed place on the map before that. */
+  private async untilStill(): Promise<void> {
+    const isStill = () => !this.cameraTarget && (this.view === 'side' || this.view === 'topDown');
+    if (!isStill()) {
+      await this.until(isStill);
+    }
+  }
+
   /** Lets a character walk from outside a corner of the window to the side of the player. */
   private async walkOn({ walker, from, side }: Extract<Instruction, { kind: 'walkOn' }>): Promise<void> {
-    // While the camera moves, the window has no corner on the map.
-    await this.until(() => !this.cameraTarget && (this.view === 'side' || this.view === 'topDown'));
+    await this.untilStill();
+    const piece = this.enterStage(walker, this.outsideCorner(from), from);
+    await this.walkTo(piece, this.placeBesidePlayer(side));
+    this.lookAtPlayer(piece, side);
+  }
+
+  /** Lets a character dash through the air into the window, and land beside the player. */
+  private async dashOn({ walker, from, side }: Extract<Instruction, { kind: 'dashOn' }>): Promise<void> {
+    await this.untilStill();
+    const corner: Corner = { vertical: 'bottom', horizontal: from };
+    const place = this.placeBesidePlayer(side);
+    const speeds = { dash: DASH_SPEED, fall: WALK_SPEED, gravity: GRAVITY };
+    const dash = new AirDash(place.x, this.actorGround(place.x) ?? 0, AIR_DASH_HEIGHT, speeds);
+    const edge = this.outsideCorner(corner).x;
+    const x = from === 'left' ? Math.min(edge, place.x - dash.length) : Math.max(edge, place.x + dash.length);
+    const piece = this.enterStage(walker, { x, y: place.y }, corner);
+    piece.route = dash;
+    this.playSound('dash', 1);
+    await dash.end;
+    this.lookAtPlayer(piece, side);
+  }
+
+  /** Lets a character leave, to one side or through the corner where the character came from. */
+  private async walkOff(walker: Speaker, to?: Side): Promise<void> {
+    await this.untilStill();
+    const actor = this.actors.get(walker);
+    if (!actor) {
+      return;
+    }
+    const { piece, from } = actor;
+    const place = to
+      ? { x: this.outsideCorner({ vertical: 'bottom', horizontal: to }).x, y: piece.floorY }
+      : this.outsideCorner(from);
+    await this.walkTo(piece, place);
+    if (this.actors.get(walker) === actor) {
+      this.leaveStage(walker);
+    }
+  }
+
+  /** Puts a character of a game event on the map. */
+  private enterStage(walker: Speaker, { x, y }: Point, from: Corner): CreaturePiece {
     this.leaveStage(walker);
-    const start = this.outsideCorner(from);
-    const piece = this.createCreature({ creature: walker, x: start.x, floorY: start.y }, walker);
+    const piece = this.createCreature({ creature: walker, x, floorY: y }, walker);
+    piece.isActor = true;
     this.actors.set(walker, { piece, from });
     // The same character does not wander around at the same time.
     if (this.wanderer?.creature === walker) {
@@ -3114,41 +3191,43 @@ export class MainScene extends Phaser.Scene {
       shadow.setVisible(false);
     }
     this.addCreature(piece);
+    return piece;
+  }
 
-    const feetY = this.view === 'side' ? this.mapFeetY : this.player.y + FEET_OFFSET;
+  /** The nearest free place at one side of the player. */
+  private placeBesidePlayer(side: Side): Point {
     const direction = side === 'right' ? 1 : -1;
-    const place = { x: this.player.x + direction * TALK_DISTANCE, y: feetY };
-    for (let extra = 0; extra < 2 * TILE && !this.isFloorFree(place.x, place.y); extra += 2) {
-      place.x = this.player.x + direction * (TALK_DISTANCE + extra);
+    const { x } = this.player;
+    if (this.view === 'side') {
+      return { x: this.nearestGroundPosition(x + direction * TALK_DISTANCE).x, y: this.mapFeetY };
     }
-    await this.walkTo(piece, place);
-    if (this.actors.get(walker)?.piece === piece) {
-      // Looks at the player. The artwork faces left.
+    const place = { x: x + direction * TALK_DISTANCE, y: this.player.y + FEET_OFFSET };
+    for (let extra = 0; extra < 2 * TILE && !this.isFloorFree(place.x, place.y); extra += 2) {
+      place.x = x + direction * (TALK_DISTANCE + extra);
+    }
+    return place;
+  }
+
+  private lookAtPlayer(piece: CreaturePiece, side: Side): void {
+    if (this.creatures.includes(piece)) {
+      // The artwork faces left.
       piece.image.setFlipX(side === 'left');
     }
   }
 
-  /** Lets a character leave through the corner where the character came from. */
-  private async walkOff(walker: Speaker): Promise<void> {
-    const actor = this.actors.get(walker);
-    if (!actor) {
-      return;
+  /** How high the ground is for a character in a game event. A pit in the side view has no ground. */
+  private actorGround(x: number): number | undefined {
+    if (this.view !== 'side' || x < 0 || x > LEVEL_PIXEL_WIDTH) {
+      return 0;
     }
-    await this.walkTo(actor.piece, this.outsideCorner(actor.from));
-    if (this.actors.get(walker) === actor) {
-      this.leaveStage(walker);
-    }
+    const tops = this.groundAreas
+      .filter((area) => x >= area.x * TILE && x <= (area.x + area.width) * TILE)
+      .map(({ top }) => (GROUND_ROW - top) * TILE);
+    return tops.length > 0 ? Math.max(...tops) : undefined;
   }
 
   private async walkTo(piece: CreaturePiece, place: Point): Promise<void> {
-    const start = { x: piece.x, y: piece.floorY };
-    const area = {
-      left: Math.min(start.x, place.x) - WALK_DETOUR,
-      right: Math.max(start.x, place.x) + WALK_DETOUR,
-      top: Math.max(Math.min(start.y, place.y) - WALK_DETOUR, PLAYER_BODY.height),
-      bottom: Math.min(Math.max(start.y, place.y) + WALK_DETOUR, MAP_SIZE),
-    };
-    const walk = new Walk(findPath(start, place, area, (x, y) => this.isFloorFree(x, y)), WALK_SPEED);
+    const walk = this.view === 'side' ? this.planSideWalk(piece, place) : this.planWalk(piece, place);
     piece.route = walk;
     // The legs keep up with the speed.
     piece.image.anims.timeScale = WALK_SPEED / ACTOR_STEP_SPEED;
@@ -3156,6 +3235,26 @@ export class MainScene extends Phaser.Scene {
     if (piece.route === walk) {
       piece.image.anims.timeScale = 1;
     }
+  }
+
+  /** A way over pits and raised ground, for the side view. */
+  private planSideWalk({ x, lift }: CreaturePiece, place: Point): SideWalk {
+    return new SideWalk(place.x, lift ?? this.actorGround(x) ?? 0, WALK_SPEED, (at) => this.actorGround(at), {
+      gravity: GRAVITY,
+      jumpSpeed: JUMP_SPEED,
+    });
+  }
+
+  /** A way around everything on the map, for the view from above. */
+  private planWalk({ x, floorY }: CreaturePiece, place: Point): Walk {
+    const area = {
+      left: Math.min(x, place.x) - WALK_DETOUR,
+      right: Math.max(x, place.x) + WALK_DETOUR,
+      top: Math.max(Math.min(floorY, place.y) - WALK_DETOUR, PLAYER_BODY.height),
+      bottom: Math.min(Math.max(floorY, place.y) + WALK_DETOUR, MAP_SIZE),
+    };
+    const path = findPath({ x, y: floorY }, place, area, (left, top) => this.isFloorFree(left, top));
+    return new Walk(path, WALK_SPEED);
   }
 
   /** A place on the map just outside a corner of the window. In the side view, everybody is in the lane. */

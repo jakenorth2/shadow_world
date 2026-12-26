@@ -21,6 +21,12 @@
 #   disable player controls                 (until: enable player controls)
 #   celia walk from bottom right window to right side of mack
 #   celia walks off camera from the direction she came
+#   celia walks off screen to the left      (or right; she jumps over pits)
+#   celia air dashes in from left side of window landing on ground to left of mack
+#
+# The lines with spaces in front below a condition only happen when the condition is true:
+#   if camera is top down...                (or if camera is side...)
+#       camera side
 #
 # The next line does not wait until an instruction has finished, except after a timeout and between two messages.
 # With -> at the end of a line, the next line always waits.
@@ -36,7 +42,7 @@ mack "Now I gotta find out why I'm here."
 timeout 5s
 celia walk from bottom right window to right side of mack ->
 celia "Music is a magical tool."
-celia "Go find the first note."
+celia "Go find the first note." ->
 celia walks off camera from the direction she came ->
 mack "..."
 camera side
@@ -44,20 +50,26 @@ timeout 2s
 enable player controls
 
 on player collect first music note:
-note disappears
+disable player controls
 note plays
+note fades out ->
+message: "Music evokes emotion. But alone, a music note is simple and pure. Whatever you make it." ->
+if camera is top down...
+    camera side ->
 next whole note in note progression spawns in game
-message: "Music evokes emotion. But alone, a music note is simple and pure."
+Celia air dashes in from left side of window landing on ground to left of mack ->
+celia "Build some music for yourself and for others."
+celia "Tell a story. A happy one or a sad one." ->
+celia walks off screen to the left (jump over pits if necessary) ->
+enable player controls
 
 on player collect second music note:
-note disappears
 note plays
+note fades out ->
 next whole note in note progression spawns in game
 message: "Two notes create a feeling. Feelings go up, and feelings go down."
-timeout 10 seconds
-message: "Scripting system working."
 
 on player collect any other music note:
-note disappears
 note plays
+note fades out ->
 next whole note in note progression spawns in game

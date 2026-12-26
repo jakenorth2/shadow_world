@@ -23,6 +23,10 @@ const INSTRUCTIONS = [
   'timeout 5s',
   'celia walk from bottom right window to right side of mack',
   'celia walks off camera from the direction she came',
+  'celia walks off screen to the left',
+  'celia air dashes in from left side of window landing on ground to left of mack',
+  'if camera is top down...',
+  'if camera is side...',
 ];
 /** A line with more typing mistakes than this could mean anything. */
 const MOST_MISTAKES = 3;

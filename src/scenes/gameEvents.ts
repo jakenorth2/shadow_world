@@ -1,10 +1,12 @@
 import { ORDINALS, SPAWN_NEXT, countMistakes, suggestEvent, suggestInstruction } from './eventSuggestions.ts';
 import { isSpeaker, type Speaker } from './speakers.ts';
 
+export type Side = 'left' | 'right';
+
 /** A corner of the window. */
 export interface Corner {
   vertical: 'top' | 'bottom';
-  horizontal: 'left' | 'right';
+  horizontal: Side;
 }
 
 /** One line of an event in gameEvents.txt. */
@@ -21,8 +23,12 @@ type Action =
   | { kind: 'camera'; view: 'side' | 'topDown' }
   | { kind: 'controls'; isEnabled: boolean }
   /** The target is the character of the player. */
-  | { kind: 'walkOn'; walker: Speaker; from: Corner; side: 'left' | 'right'; target: Speaker }
-  | { kind: 'walkOff'; walker: Speaker };
+  | { kind: 'walkOn'; walker: Speaker; from: Corner; side: Side; target: Speaker }
+  /** Without a side, the walker leaves where the walker came from. */
+  | { kind: 'walkOff'; walker: Speaker; to?: Side }
+  | { kind: 'dashOn'; walker: Speaker; from: Side; side: Side; target: Speaker }
+  /** The next instructions, as many as the length, only happen in this view. */
+  | { kind: 'if'; view: 'side' | 'topDown'; length: number };
 
 /** How many seconds something takes to fade out, when the instruction does not have a time. */
 const FADE_OUT_TIME = 2;
@@ -46,6 +52,12 @@ export function parseGameEvents(text: string): GameEvents {
   const known = new Set<string>();
   let event: string | undefined;
   let instructions: Instruction[] = [];
+  /** The conditions that the current line can belong to. Without an instruction, the condition has a mistake. */
+  let conditions: { indent: number; instruction?: Extract<Instruction, { kind: 'if' }>; close: () => void }[] = [];
+  const closeConditions = (indent: number) => {
+    conditions.filter((condition) => condition.indent >= indent).forEach(({ close }) => close());
+    conditions = conditions.filter((condition) => condition.indent < indent);
+  };
   text.split(/\r?\n/).forEach((fullLine, index) => {
     // A dash at the start and curly quotes do no harm.
     const line = fullLine.trim().replace(/^-\s*/, '').replace(/[\u201c\u201d]/g, '"');
@@ -58,7 +70,8 @@ export function parseGameEvents(text: string): GameEvents {
 
     // Every other line is an instruction. The colon also finds an event with a mistake in the word "on",
     // so that the instructions below do not end up in the event above.
-    if (/^on\b|:$/i.test(line)) {
+    if (/^on\b|:$/i.test(line) && !/^if\b/i.test(line)) {
+      closeConditions(0);
       event = findEvent(line);
       // The instructions of an event with a mistake go nowhere.
       instructions = [];
@@ -79,20 +92,35 @@ export function parseGameEvents(text: string): GameEvents {
       }
       return;
     }
+    const indent = /^\s*/.exec(fullLine)![0].replace(/\t/g, '    ').length;
+    closeConditions(indent);
     const isAwaited = /->$/.test(line);
     const words = line.replace(/\s*->$/, '');
     const instruction = parseInstruction(words);
     if (!instruction) {
       const suggestion = suggestInstruction(words);
       report(didYouMean(suggestion && isAwaited ? `${suggestion} ->` : suggestion));
+      if (/^if\b/i.test(line)) {
+        // Without a condition, the instructions below cannot happen either.
+        conditions.push({ indent, close: () => {} });
+      }
     } else if (!event) {
       report('This instruction needs an event above it.');
     } else if (event === 'start' && NOTE_KINDS.includes(instruction.kind)) {
       report('No note has been collected when the game starts.');
     } else {
-      instructions.push({ ...instruction, isAwaited });
+      const added: Instruction = { ...instruction, isAwaited };
+      if (conditions.every((condition) => condition.instruction)) {
+        instructions.push(added);
+        conditions.forEach((condition) => condition.instruction!.length++);
+      }
+      if (added.kind === 'if') {
+        const close = () => added.length || report('The instructions of the condition need spaces in front of them.');
+        conditions.push({ indent, instruction: added, close });
+      }
     }
   });
+  closeConditions(0);
   return events;
 }
 
@@ -148,8 +176,28 @@ function parseInstruction(line: string): Action | undefined {
     const [walker, vertical, horizontal, side, target] = walkOn;
     const isKnown = isSpeaker(walker) && isSpeaker(target) && walker !== target;
     return isKnown
-      ? { kind: 'walkOn', walker, from: { vertical, horizontal } as Corner, side: side as Corner['horizontal'], target }
+      ? { kind: 'walkOn', walker, from: { vertical, horizontal } as Corner, side: side as Side, target }
       : undefined;
+  }
+  const dashOn =
+    /^(\w+) air dash(?:es)? in from (?:the )?(left|right)(?: side)?(?: of)?(?: the)?(?: window)? landing on (?:the )?ground to (?:the )?(left|right) of (\w+)$/i
+      .exec(line)
+      ?.slice(1)
+      .map((word) => word.toLowerCase());
+  if (dashOn) {
+    const [walker, from, side, target] = dashOn;
+    const isKnown = isSpeaker(walker) && isSpeaker(target) && walker !== target;
+    return isKnown ? { kind: 'dashOn', walker, from: from as Side, side: side as Side, target } : undefined;
+  }
+  const leave =
+    /^(\w+) walks? off (?:the )?(?:screen|camera|window) to the (left|right)(?: \(jump over pits if necessary\))?$/i.exec(line);
+  if (leave) {
+    const walker = leave[1].toLowerCase();
+    return isSpeaker(walker) ? { kind: 'walkOff', walker, to: leave[2].toLowerCase() as Side } : undefined;
+  }
+  const condition = /^if (?:the )?camera is (side|top down)(?: view)?\s*(?:\.{2,}|\u2026|:)?$/i.exec(line);
+  if (condition) {
+    return { kind: 'if', view: condition[1].toLowerCase() === 'side' ? 'side' : 'topDown', length: 0 };
   }
   const walkOff = /^(\w+) walks? off (?:the )?camera from the direction (?:she|he|they) came(?: from)?$/i.exec(line);
   if (walkOff) {
