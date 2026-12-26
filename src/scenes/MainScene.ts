@@ -116,7 +116,19 @@ import { createBoards, createHorizontalBoards } from './createBoards';
 import { DebugMenu } from './debugMenu';
 import { createDirtTexture } from './dirtTexture';
 import { FOOTING_ROOM, drawFooting, type Contact } from './drawFooting';
-import { Friend, createBlueTexture, createCover, fadeCover, outlineTextureKey, playerTextureKey } from './friend';
+import {
+  CELLO_SHADES,
+  Friend,
+  createBlueTexture,
+  createCover,
+  fadeCover,
+  findLook,
+  outlineTextureKey,
+  playerTextureKey,
+  type Look,
+} from './friend';
+import { createHoldingTexture } from './holdingCello';
+import { watchTaps } from '../input/taps';
 import { HANGING_ROOM, drawHangingDirt } from './hangingDirt';
 import { loadCharacter, otherCharacter, saveCharacter } from './character';
 import { PhoneZoom } from './phoneZoom';
@@ -181,7 +193,7 @@ const TREE_CLEARANCE = JUMP_HEIGHT + 1;
 /** Speed at which the player slides off low scenery after coming down on top of the scenery. */
 const SLIDE_OFF_SPEED = 120;
 
-const PLAYER_ANIMATIONS = [
+const PLAYER_ANIMATIONS: { key: PlayerAnimation; frameRate: number }[] = [
   { key: 'idle', frameRate: 3 },
   { key: 'walk', frameRate: 12 },
   { key: 'jump', frameRate: 1 },
@@ -227,6 +239,14 @@ const readingTime = (text: string): number =>
 /** The wandering character looks for a place with this much room for the way around, in pixels. */
 const WANDERER_REACH = 80;
 const WANDERER_ATTEMPTS = 300;
+/** How far from the player the cello can stand after the player puts the cello down, in pixels. */
+const CELLO_GAPS = [2, 5, 8, 11];
+/** How close to the cello the player has to be to pick the cello up: every place from above is close enough. */
+const CELLO_REACH = { x: 16, y: 14 };
+/** How far to the north or the south of the player the cello can stand in the top-down view, in pixels. */
+const CELLO_DETOURS = [0, 2, -2, 5, -5, 8, -8];
+/** How far beside the cello or the player a tap still counts, in pixels. */
+const TAP_MARGIN = 8;
 const PLAYER_FRAME = { frameWidth: 64, frameHeight: 48 };
 /** Area of the 64x48 frame that the character's body fills. */
 const PLAYER_BODY = { x: 28, y: 31, width: 8, height: 17 };
@@ -398,7 +418,7 @@ const HINTS = {
     'Left or right twice: dash, from above also up or down',
     'Up, W or Space: jump, up to twice more in the air',
     'E: electric orb',
-    `Q: change view${CAN_CHANGE_CHARACTER ? ', C: change character' : ''}`,
+    `Q: change view${CAN_CHANGE_CHARACTER ? ', X: change character' : ''}`,
   ],
   gamepad: [
     'Left stick or D-pad: walk',
@@ -610,6 +630,12 @@ export class MainScene extends Phaser.Scene {
   private friend!: Friend;
   /** Whether this player has the blue cape. The friend always has the other color. */
   private isBlue = false;
+  /** The cello in the hands of the player, which is not on the map in the meantime. */
+  private heldCello?: SceneryPiece;
+  /** Shows how to pick up the cello that is near the player. */
+  private celloHint!: Phaser.GameObjects.Text;
+  /** What the pictures of the player show at the moment. */
+  private shownLook: Look = 'mack';
   /** Who this player plays. */
   private character: Character = 'mack';
   private friendMotion = new FriendMotion();
@@ -732,6 +758,7 @@ export class MainScene extends Phaser.Scene {
     this.creatures = [];
     this.sceneryGroups = [];
     this.behindScenery = false;
+    this.heldCello = undefined;
     this.stillTime = 0;
     this.mapFeetY = MAP_SIZE / 2 + LANE_HEIGHT / 2;
     const seed = readMapSeed();
@@ -805,6 +832,7 @@ export class MainScene extends Phaser.Scene {
     }
     this.updateCreatures(delta / 1000);
     this.updateNote();
+    this.updateCelloHint();
 
     for (const { image, scroll } of this.backgrounds) {
       image.tilePositionX = Math.round(this.cameras.main.scrollX * scroll);
@@ -850,7 +878,7 @@ export class MainScene extends Phaser.Scene {
     this.gamepad = new GamepadKeys(keyboard);
     this.touch = new TouchControls();
     this.events.once('shutdown', () => this.touch.destroy());
-    const { jump, shock, changeView, changeCharacter } = this.gamepad.keys;
+    const { jump, shock, changeView, changeCharacter, cello } = this.gamepad.keys;
     // Up on the stick does not jump, because that is easy to do by accident.
     this.jumpKeys = [this.cursors.up, this.cursors.space, this.wasd.up, jump];
     const onPress = (keys: Phaser.Input.Keyboard.Key[], action: () => void) =>
@@ -858,8 +886,16 @@ export class MainScene extends Phaser.Scene {
     onPress([shock, keyboard.addKey('E')], () => this.castOrb());
     onPress([changeView, keyboard.addKey('Q')], () => this.changeView());
     if (CAN_CHANGE_CHARACTER) {
-      onPress([changeCharacter, keyboard.addKey('C')], () => this.changeCharacter());
+      onPress([changeCharacter, keyboard.addKey('X')], () => this.changeCharacter());
     }
+    onPress([cello, keyboard.addKey('C')], () => this.pickUpCello() || this.putDownCello());
+    this.events.once('shutdown', watchTaps((x, y, isOnControls) => this.tapCello(x, y, isOnControls)));
+    this.celloHint = this.add
+      .text(0, 0, '', { fontFamily: 'monospace', fontSize: '10px', color: '#f4d873' })
+      .setStroke('#000000', 3)
+      .setOrigin(0.5, 1)
+      .setDepth(DEPTH.notice)
+      .setVisible(false);
     keyboard.addKey('B').on('down', () => this.debugLayer.setVisible(!this.debugLayer.visible));
     this.updateHint();
   }
@@ -1455,22 +1491,15 @@ export class MainScene extends Phaser.Scene {
   private selectLane(lane: number): void {
     this.laneTop = lane * LANE_HEIGHT;
     this.bandTop = this.laneTop + (LANE_HEIGHT - LEVEL_PIXEL_HEIGHT) / 2;
-    const findBand = (y: number, bottom: number): Band => {
-      if (y < this.laneTop) {
-        return 'above';
-      }
-      return y < bottom ? 'inside' : 'below';
-    };
-
     for (const feature of [...this.pits, ...this.mounds, ...this.floaters]) {
-      feature.band = findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
+      feature.band = this.findBand(feature.mapY, this.laneTop + LANE_HEIGHT);
     }
     for (const creature of this.creatures) {
-      creature.band = findBand(creature.floorY, this.laneTop + LANE_HEIGHT);
+      creature.band = this.findBand(creature.floorY, this.laneTop + LANE_HEIGHT);
     }
     const pits = this.pits.filter(({ band }) => band === 'inside');
     for (const piece of this.scenery) {
-      piece.band = findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
+      piece.band = this.findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
       this.updateHangingDirt(piece, pits);
     }
     // A platform whose top scenery would cover leaves the side view through the top of the window.
@@ -1480,6 +1509,14 @@ export class MainScene extends Phaser.Scene {
       }
     }
     this.buildGround();
+  }
+
+  /** Where a place on the map is, compared to the part of the lane that ends at `bottom`. */
+  private findBand(y: number, bottom: number): Band {
+    if (y < this.laneTop) {
+      return 'above';
+    }
+    return y < bottom ? 'inside' : 'below';
   }
 
   /** Gives a piece of scenery some dirt below, if the piece stands over a pit in the side view. */
@@ -3510,6 +3547,12 @@ export class MainScene extends Phaser.Scene {
         for (const character of CHARACTERS) {
           this.createOutlineTexture(character, key);
           createBlueTexture(this, character, key, PLAYER_FRAME);
+          for (const shade of CELLO_SHADES) {
+            const look: Look = `${character}Cello${shade}`;
+            createHoldingTexture(this, character, key, shade, PLAYER_FRAME);
+            this.createOutlineTexture(look, key);
+            createBlueTexture(this, look, key, PLAYER_FRAME);
+          }
         }
         this.anims.create({
           key,
@@ -3549,10 +3592,10 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** Draws a copy of each animation frame, grown by one pixel and filled with the outline color. */
-  private createOutlineTexture(character: Character, key: string): void {
+  private createOutlineTexture(look: Look, key: string): void {
     const { frameWidth, frameHeight } = PLAYER_FRAME;
     const source = this.textures
-      .get(playerTextureKey(character, key, false))
+      .get(playerTextureKey(look, key, false))
       .getSourceImage() as HTMLImageElement;
     const frameCount = source.width / frameWidth;
     // One pixel of space on every side, because the feet touch the edge of the original frame.
@@ -3560,7 +3603,7 @@ export class MainScene extends Phaser.Scene {
     const height = frameHeight + 2;
 
     const texture = this.textures.createCanvas(
-      outlineTextureKey(character, key),
+      outlineTextureKey(look, key),
       frameCount * width,
       height,
     )!;
@@ -3584,6 +3627,9 @@ export class MainScene extends Phaser.Scene {
   /** Shows the player at the right height, with the outline directly behind in the same pose. */
   private updateOutline(): void {
     const { player } = this;
+    if (this.shownLook !== this.look) {
+      this.setLook(this.character, this.isBlue);
+    }
     const isRaised = this.view === 'topDown' && (this.height > 0 || this.jumpScale > 1.001);
     const scale = isRaised ? this.jumpScale : player.scale;
     // Both pictures grow from the feet, so that the feet stay on the ground.
@@ -3598,7 +3644,7 @@ export class MainScene extends Phaser.Scene {
       .setScale(scale)
       .setDepth(player.depth);
     this.outline
-      .setTexture(outlineTextureKey(this.character, this.animationName), player.frame.name)
+      .setTexture(outlineTextureKey(this.shownLook, this.animationName), player.frame.name)
       .setPosition(player.x, feetY)
       .setFlipX(player.flipX)
       .setScale(scale)
@@ -3879,11 +3925,10 @@ export class MainScene extends Phaser.Scene {
     this.pits = all.flatMap(({ pits }) => pits);
     this.mounds = all.flatMap(({ mounds }) => mounds);
     this.floaters = all.flatMap(({ floaters }) => floaters);
-    this.scenery = all.flatMap(({ scenery }) => scenery);
+    this.scenery = all.flatMap(({ scenery }) => scenery).filter((piece) => piece !== this.heldCello);
     this.creatures = all.flatMap(({ creatures }) => creatures);
     this.planCreatureRoutes();
-    // The collider keeps looking at the same list.
-    this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
+    this.updateBases();
     this.selectLane(laneAt(this.laneTop));
     this.refreshView();
     if (added.length > 0) {
@@ -3918,6 +3963,9 @@ export class MainScene extends Phaser.Scene {
       }
       if (this.crossing === piece) {
         this.crossing = undefined;
+      }
+      if (this.heldCello === piece) {
+        this.heldCello = undefined;
       }
     }
   }
@@ -3967,8 +4015,10 @@ export class MainScene extends Phaser.Scene {
   private setLook(character: Character, isBlue: boolean): void {
     this.character = character;
     this.isBlue = isBlue;
+    const { look } = this;
+    this.shownLook = look;
     for (const { key } of PLAYER_ANIMATIONS) {
-      const textureKey = playerTextureKey(character, key, isBlue);
+      const textureKey = playerTextureKey(look, key, isBlue);
       for (const [index, frame] of this.anims.get(key)!.frames.entries()) {
         frame.textureKey = textureKey;
         frame.frame = this.textures.getFrame(textureKey, index);
@@ -3976,7 +4026,194 @@ export class MainScene extends Phaser.Scene {
     }
     // The animation only changes the picture at the next frame.
     const { name } = this.player.frame;
-    this.player.setTexture(playerTextureKey(character, this.animationName, isBlue), name);
+    this.player.setTexture(playerTextureKey(look, this.animationName, isBlue), name);
+  }
+
+  /** What the player should look like now. The colors of the cello depend on the view. */
+  private get look(): Look {
+    return findLook(this.character, this.heldCello !== undefined, this.tilt);
+  }
+
+  /** The cello that the player can pick up from here, if any. */
+  private findCelloInReach(): SceneryPiece | undefined {
+    const { x, y } = this.player;
+    const isSide = this.view === 'side';
+    if (this.heldCello || (!isSide && this.view !== 'topDown')) {
+      return undefined;
+    }
+    const height = isSide ? this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - y : this.height;
+    const distance = ({ x: left, frame }: SceneryPiece) =>
+      Math.max(left - x, x - left - SCENERY_FRAMES[frame].width, 0);
+    return this.scenery
+      .filter(
+        (piece) =>
+          piece.frame === 'cello' &&
+          Math.abs(height) < PLAYER_BODY.height &&
+          distance(piece) <= CELLO_REACH.x &&
+          (isSide
+            ? piece.band === 'inside'
+            : Math.abs(piece.floorY - y - FEET_OFFSET) <= CELLO_REACH.y),
+      )
+      .sort((a, b) => distance(a) - distance(b))[0];
+  }
+
+  /** Shows the key for the cello above a cello that is near the player. */
+  private updateCelloHint(): void {
+    const piece = this.hasControls ? this.findCelloInReach() : undefined;
+    this.celloHint.setVisible(piece !== undefined);
+    if (piece) {
+      const isTouch = this.touch.isAvailable && !this.gamepad.isConnected;
+      const { image } = piece;
+      this.celloHint
+        .setText(this.gamepad.isConnected ? 'Menu' : isTouch ? 'Tap' : 'C')
+        .setPosition(Math.round(image.x + image.width / 2), image.y - image.height - 1);
+    }
+  }
+
+  /** Takes the cello from the ground into the hands of the player. Returns whether a cello was near. */
+  private pickUpCello(): boolean {
+    const piece = this.findCelloInReach();
+    if (!piece) {
+      return false;
+    }
+    this.heldCello = piece;
+    this.stillTime = 0;
+    this.scenery = this.scenery.filter((other) => other !== piece);
+    this.updateBases();
+    if (this.crossing === piece) {
+      this.crossing = undefined;
+    }
+    this.removeHangingDirt(piece);
+    for (const image of [piece.image, piece.shadow, piece.footing]) {
+      image.setVisible(false);
+    }
+    return true;
+  }
+
+  /** Puts the cello on the flat ground beside the player, if there is room. */
+  private putDownCello(): void {
+    const piece = this.heldCello;
+    const place = piece && this.findPlaceForCello();
+    if (!piece || !place) {
+      return;
+    }
+    this.heldCello = undefined;
+    this.stillTime = 0;
+    Object.assign(piece, place);
+    for (const image of [piece.image, piece.shadow, piece.footing]) {
+      image.setFlipX(place.isFlipped);
+    }
+    for (const [index, base] of findBases(piece).entries()) {
+      const zone = piece.zones[index];
+      (zone.body as Phaser.Physics.Arcade.StaticBody).reset(piece.x + base.x, piece.floorY - base.depth);
+    }
+    this.scenery.push(piece);
+    this.updateBases();
+    piece.band = this.findBand(piece.floorY, this.bandTop + NEAR_SCENERY_TOP);
+    this.updateHangingDirt(piece, this.pits.filter(({ band }) => band === 'inside'));
+    this.refreshView();
+  }
+
+  /** Looks for free ground beside the player, first on the side that the player looks at. */
+  private findPlaceForCello(): { x: number; floorY: number; isFlipped: boolean } | undefined {
+    const { player } = this;
+    const { width } = SCENERY_FRAMES.cello;
+    const isSide = this.view === 'side';
+    const groundY = this.bandTop + GROUND_ROW * TILE - FEET_OFFSET;
+    const isOnGround = isSide
+      ? player.body.blocked.down && Math.abs(player.y - groundY) < 2
+      : this.view === 'topDown' && this.height === 0 && !this.ledgeBelowPlayer();
+    if (!isOnGround) {
+      return undefined;
+    }
+    const feetY = Math.round(isSide ? this.mapFeetY : player.y + FEET_OFFSET);
+    const rows = CELLO_DETOURS.map((detour) => feetY + detour);
+    if (isSide) {
+      // The side view shows no depth, so any place in the lane is fine that the side view shows.
+      for (let distance = 12; distance < LANE_HEIGHT; distance += 4) {
+        rows.push(feetY + distance, feetY - distance);
+      }
+    }
+    const isRowVisible = (floorY: number) =>
+      !isSide || (floorY >= this.laneTop && floorY < this.bandTop + NEAR_SCENERY_TOP);
+    const isCovered = (x: number, floorY: number) =>
+      isSide &&
+      this.scenery.some(
+        (piece) =>
+          piece.band === 'inside' &&
+          piece.floorY >= floorY &&
+          x < piece.x + piece.image.width &&
+          x + width > piece.x,
+      );
+    // The bow lies on the side away from the player.
+    const sides = player.flipX ? [false, true] : [true, false];
+    for (const canBeCovered of isSide ? [false, true] : [true]) {
+      for (const floorY of rows.filter(isRowVisible)) {
+        for (const isFlipped of sides) {
+          for (const gap of CELLO_GAPS) {
+            const reach = PLAYER_FEET.width / 2 + gap;
+            const x = Math.round(isFlipped ? player.x - reach - width : player.x + reach);
+            if (this.isFreeForCello(x, floorY) && (canBeCovered || !isCovered(x, floorY))) {
+              return { x, floorY, isFlipped };
+            }
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** Whether the cello and the bow have flat and free ground at a place, given by the left edge. */
+  private isFreeForCello(left: number, floorY: number): boolean {
+    const { width, height } = SCENERY_FRAMES.cello;
+    const right = left + width;
+    if (left < 0 || right > MAP_SIZE || floorY < height || floorY > MAP_SIZE) {
+      return false;
+    }
+    const { depth } = SCENERY_BASES.cello[0];
+    const step = PLAYER_FEET.width / 2;
+    for (let x = left + step; x <= right - step; x += step / 2) {
+      // The feet of a player need more depth than the cello, so there is also room to walk past.
+      if (!this.isFloorFree(x, floorY) || (this.view === 'side' && this.actorGround(x) !== 0)) {
+        return false;
+      }
+    }
+    return this.scenery.every(({ image, floorY: bottom, x }) => {
+      const isBeside = right <= x || left >= x + image.width;
+      return isBeside || Math.abs(bottom - floorY) >= depth;
+    });
+  }
+
+  /** Picks the cello up after a tap on the cello, or puts the cello down after a tap on the player. */
+  private tapCello(clientX: number, clientY: number, isOnControls: boolean): void {
+    if (!this.hasControls || (this.view !== 'side' && this.view !== 'topDown')) {
+      return;
+    }
+    const area = this.game.canvas.getBoundingClientRect();
+    const { scrollX, scrollY } = this.cameras.main;
+    const x = scrollX + ((clientX - area.left) / area.width) * this.scale.width;
+    const y = scrollY + ((clientY - area.top) / area.height) * this.scale.height;
+    const isInside = (left: number, bottom: number, width: number, height: number) =>
+      x >= left - TAP_MARGIN &&
+      x <= left + width + TAP_MARGIN &&
+      y >= bottom - height - TAP_MARGIN &&
+      y <= bottom + TAP_MARGIN;
+    const image = this.findCelloInReach()?.image;
+    if (image && isInside(image.x, image.y, image.width, image.height)) {
+      this.pickUpCello();
+      return;
+    }
+    // Near the edges of the map, the player is below the areas for walking and jumping.
+    const { player } = this;
+    const { width, height } = PLAYER_BODY;
+    if (!isOnControls && isInside(player.x - width / 2, player.y + FEET_OFFSET, width, height)) {
+      this.putDownCello();
+    }
+  }
+
+  /** Refreshes the solid areas of the scenery. The collider keeps looking at the same list. */
+  private updateBases(): void {
+    this.bases.splice(0, this.bases.length, ...this.scenery.flatMap(({ zones }) => zones));
   }
 
   /** The animation that the current picture of the player belongs to. */
@@ -4056,6 +4293,7 @@ export class MainScene extends Phaser.Scene {
       isCoveredFromNorth: this.isHiddenInLane(player.x, this.mapFeetY, 'north'),
       isDashing: this.dash !== undefined,
       shocks: this.shocks,
+      hasCello: this.heldCello !== undefined,
     };
     if (this.view === 'side') {
       const height = this.bandTop + GROUND_ROW * TILE - FEET_OFFSET - player.y;
@@ -4260,6 +4498,7 @@ export class MainScene extends Phaser.Scene {
       alpha,
       depth,
       outlineAlpha: alpha * tilt,
+      look: findLook(state.character, state.hasCello ?? false, tilt),
       isBlue: !this.isBlue,
       dashWait: this.cooldownLeft(this.friendDashReady, DASH_COOLDOWN),
       orbWait: this.cooldownLeft(this.friendOrbReady, ORB_COOLDOWN),

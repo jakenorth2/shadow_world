@@ -40,6 +40,8 @@ export interface PlayerState {
   isBlue: boolean;
   /** How many electric orbs the player has cast. An older version of the game does not send this. */
   shocks?: number;
+  /** Whether the player holds the cello. An older version of the game does not send this. */
+  hasCello?: boolean;
 }
 
 /** Checks a message from another browser, which could contain anything. */
@@ -67,6 +69,7 @@ export function parsePlayerState(message: unknown): PlayerState | undefined {
     typeof state.facesRight === 'boolean' &&
     typeof state.isBlue === 'boolean' &&
     (state.shocks === undefined || isBetween(state.shocks, 0, Number.MAX_SAFE_INTEGER)) &&
+    (state.hasCello === undefined || typeof state.hasCello === 'boolean') &&
     CHARACTERS.some((character) => character === state.character) &&
     typeof animation === 'string' &&
     Object.hasOwn(ANIMATION_FRAMES, animation) &&

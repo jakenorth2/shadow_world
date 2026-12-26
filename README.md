@@ -86,6 +86,7 @@ same list, so a script with a mistake is never published.
 | Sprint | Shift | Bottom right, inner half | X (square) or a trigger |
 | Electric orb, which shocks creatures | E | Top right corner. Held upright: the middle, below the game | A shoulder button |
 | Change the view | Q | Left side, above the walking area | Y (triangle) |
+| Pick up the cello, or put the cello down | C | Tap the cello, or tap the player | The small button on the right of the middle (Menu or Options) |
 
 After a dash, an orange-red color covers the player and fades for 3 seconds. The next dash is possible when
 the color is gone. The electric orb has the same cooldown, with a blue color.
@@ -93,6 +94,9 @@ the color is gone. The electric orb has the same cooldown, with a blue color.
 In single player, the other character wanders around somewhere on the map, except on the debug maps. On a map
 for two players, nobody wanders around: the first player is Mack and the second player is Celia. Switching between the
 characters is turned off, with `CAN_CHANGE_CHARACTER` in `src/scenes/MainScene.ts`.
+
+The cello stands near the tent at the bonfire. The player needs flat, free ground to put the cello down. Each player has a
+separate cello, and sees when the other player holds a cello.
 
 The touch areas are invisible, and are off while a controller is connected.
 
@@ -127,4 +131,5 @@ Mack's files in `public/assets/Mack/` had the name `player` in the original artw
 Celia in `public/assets/Celia/` follows a sketch by Jacob North. The portrait
 `celia_portrait.png` is the top of the first picture in `celia_idle.png`, mirrored.
 
-The cello in `src/scenes/cello.ts` follows a sketch by Jacob North.
+The cello in `src/scenes/cello.ts`, and Mack with the cello in `src/scenes/holdingCello.ts`, follow sketches by
+Jacob North.

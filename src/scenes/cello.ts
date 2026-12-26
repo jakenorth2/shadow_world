@@ -4,7 +4,7 @@ import { TENT_COLORS, mixColors, toCss, type Color } from './palette';
  * A cello that stands upright, with the bow on the ground beside the cello. `K` is black, and the other
  * letters are colors of the tent: `#` is the wood, `o` is lighter, and `f` is darker.
  */
-const CELLO = [
+export const CELLO = [
   '....oooo..............',
   '....o##o..............',
   '.....oo...............',

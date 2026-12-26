@@ -5,25 +5,35 @@ import { BLUE_CAPE_COLOR, DASH_COLOR, ORB_COLORS, type Color } from './palette';
 /** The red of the cape in the artwork. */
 export const CAPE_COLOR: Color = [229, 28, 35];
 
-/** Name of the sprite sheet of an animation, with the red or the blue cape. */
-export const playerTextureKey = (character: Character, animation: string, isBlue: boolean) =>
-  `${character}${isBlue ? 'Blue' : ''}-${animation}`;
+/** The colors of a cello in the hands of a player, which fit the side view or the top-down view. */
+export const CELLO_SHADES = ['Side', 'Top'] as const;
+export type CelloShade = (typeof CELLO_SHADES)[number];
+/** What a player looks like: a character, with or without the cello. */
+export type Look = Character | `${Character}Cello${CelloShade}`;
 
-export const outlineTextureKey = (character: Character, animation: string) =>
-  `${character}Outline-${animation}`;
+/** The look of a player for a camera tilt from 0 (side) to 1 (top-down). */
+export const findLook = (character: Character, hasCello: boolean, tilt: number): Look =>
+  hasCello ? `${character}Cello${tilt < 0.5 ? 'Side' : 'Top'}` : character;
+
+/** Name of the sprite sheet of an animation, with the red or the blue cape. */
+export const playerTextureKey = (look: Look, animation: string, isBlue: boolean) =>
+  `${look}${isBlue ? 'Blue' : ''}-${animation}`;
+
+export const outlineTextureKey = (look: Look, animation: string) =>
+  `${look}Outline-${animation}`;
 
 /** Copies a sprite sheet of a character, with a blue cape. The bow of Celia changes too. */
 export function createBlueTexture(
   scene: Phaser.Scene,
-  character: Character,
+  look: Look,
   animation: string,
   { frameWidth, frameHeight }: { frameWidth: number; frameHeight: number },
 ): void {
   const source = scene.textures
-    .get(playerTextureKey(character, animation, false))
+    .get(playerTextureKey(look, animation, false))
     .getSourceImage() as HTMLImageElement;
   const texture = scene.textures.createCanvas(
-    playerTextureKey(character, animation, true),
+    playerTextureKey(look, animation, true),
     source.width,
     source.height,
   )!;
@@ -76,6 +86,7 @@ interface FriendPlace {
   alpha: number;
   depth: number;
   outlineAlpha: number;
+  look: Look;
   isBlue: boolean;
   /** How much of the time until the next dash is left, from 1 to 0. */
   dashWait: number;
@@ -109,21 +120,21 @@ export class Friend {
     }
   }
 
-  show({ character, animation, frame, facesRight }: PlayerState, place: FriendPlace): void {
-    const { x, y, scale, alpha, depth, outlineAlpha, isBlue, dashWait, orbWait } = place;
+  show({ animation, frame, facesRight }: PlayerState, place: FriendPlace): void {
+    const { x, y, scale, alpha, depth, outlineAlpha, look, isBlue, dashWait, orbWait } = place;
     this.body
-      .setTexture(playerTextureKey(character, animation, isBlue), frame)
+      .setTexture(playerTextureKey(look, animation, isBlue), frame)
       .setAlpha(alpha)
       .setDepth(depth);
     this.outline
-      .setTexture(outlineTextureKey(character, animation), frame)
+      .setTexture(outlineTextureKey(look, animation), frame)
       .setAlpha(outlineAlpha)
       .setDepth(depth - 0.0001);
     for (const image of [this.body, this.outline, this.dashCover, this.orbCover]) {
       image.setVisible(true).setPosition(x, y).setScale(scale).setFlipX(facesRight);
     }
     for (const [cover, wait] of [[this.dashCover, dashWait], [this.orbCover, orbWait]] as const) {
-      cover.setTexture(playerTextureKey(character, animation, isBlue), frame);
+      cover.setTexture(playerTextureKey(look, animation, isBlue), frame);
       fadeCover(cover, wait, alpha, depth);
     }
   }
