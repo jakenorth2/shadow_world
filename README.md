@@ -126,3 +126,5 @@ Mack's files in `public/assets/Mack/` had the name `player` in the original artw
 
 Celia in `public/assets/Celia/` follows a sketch by Jacob North. The portrait
 `celia_portrait.png` is the top of the first picture in `celia_idle.png`, mirrored.
+
+The cello in `src/scenes/cello.ts` follows a sketch by Jacob North.

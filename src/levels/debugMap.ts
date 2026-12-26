@@ -92,6 +92,7 @@ export const DEBUG_MENU: { title: string; options: { label: string; type: ItemTy
       signpost: 'signpost',
       bonfire: 'bonfire',
       tent: 'tent',
+      cello: 'cello',
     }),
   },
   {

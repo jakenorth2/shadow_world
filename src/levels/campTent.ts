@@ -7,6 +7,8 @@ import { FIXED_SCENERY } from './worlds';
 const BESIDE = { min: 4, max: 22 };
 /** How far the tent stands to the north of the bonfire, in pixels. */
 const NORTH = { min: 18, max: 40 };
+/** Room for the cello between the tent and the western edge of the map, in pixels. */
+const CELLO_ROOM = SCENERY_FRAMES.cello.width + 3;
 const ATTEMPTS = 60;
 
 /**
@@ -41,14 +43,14 @@ export function placeCampTent(
     const tent: SceneryPlacement = {
       frame: 'tent',
       x: isWest
-        ? fire.x - gap - SCENERY_FRAMES.tent.width
+        ? Math.max(CELLO_ROOM, fire.x - gap - SCENERY_FRAMES.tent.width)
         : fire.x + SCENERY_FRAMES.bonfire.width + gap,
       floorY: fire.floorY - between(NORTH.min, NORTH.max),
       // The opening is on the left side of the picture.
       isFlipped: isWest,
     };
     const area = coverPicture(tent);
-    if (tent.x >= 0 && hasGap(area, obstacles) && !isOverPit(area, tent.floorY)) {
+    if (hasGap(area, obstacles) && !isOverPit(area, tent.floorY)) {
       return [tent];
     }
   }

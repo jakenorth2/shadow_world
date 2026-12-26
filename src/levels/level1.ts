@@ -85,6 +85,8 @@ export const SCENERY_FRAMES = {
   bonfire: { x: 372, y: 20, width: 36, height: 17 },
   // Not in the artwork either: the game draws the tent.
   tent: { x: 319, y: 4, width: 47, height: 28 },
+  // And the cello, with the bow on the ground.
+  cello: { x: 324, y: 48, width: 22, height: 24 },
   // A picture of its own, which the game adds below the artwork.
   repairedHouse: { x: 0, y: 528, width: 160, height: 80 },
   // From here on: ruins, bones and rocks for the mountains.
@@ -163,6 +165,8 @@ export const SCENERY_BASES: Record<SceneryName, { x: number; width: number; dept
   graves: [{ x: 3, width: 42, depth: 8 }],
   bonfire: [{ x: 1, width: 34, depth: 9 }],
   tent: [{ x: 1, width: 45, depth: 9 }],
+  // The player can walk over the bow.
+  cello: [{ x: 1, width: 10, depth: 4 }],
   // Buildings. The house is as shallow as the trees. The arch has two pillars with a passage between them.
   house: [{ x: 3, width: 154, depth: 10 }],
   repairedHouse: [{ x: 3, width: 154, depth: 10 }],
@@ -218,6 +222,20 @@ export const FENCE_SPACING: Partial<Record<SceneryName, number>> = {
  * `depth` is how far the top reaches back from the front of the arch.
  */
 export const ARCH_TOP = { x: 16, width: 26, depth: 8, bottom: 44, top: 59 };
+
+/**
+ * Pieces with a smaller shadow than the shadow that belongs to their base, as ovals in pixels. `x` is the
+ * middle, measured from the left edge of the piece, and `y` is measured from the front of the piece.
+ */
+export const SCENERY_SHADOWS: Partial<
+  Record<SceneryName, { x: number; y: number; width: number; height: number }[]>
+> = {
+  // One for the cello, and one for the bow.
+  cello: [
+    { x: 6, y: -1, width: 14, height: 6 },
+    { x: 17, y: 0, width: 11, height: 3 },
+  ],
+};
 
 /**
  * Shadows of trunks and branches that hang over the ground beside the base, in pixels. Each branch is

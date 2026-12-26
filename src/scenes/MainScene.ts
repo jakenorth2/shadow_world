@@ -11,6 +11,7 @@ import {
   SCENERY_BASES,
   SCENERY_FRAMES,
   SCENERY_BRANCH_SHADOWS,
+  SCENERY_SHADOWS,
   TREE_SPECKS,
   type SceneryName,
   type GroundArea,
@@ -39,6 +40,7 @@ import {
   type DebugMap,
 } from '../levels/debugMap';
 import { isSharedMap, readMapSeed } from '../levels/mapSeed';
+import { placeCampCello } from '../levels/campCello';
 import { placeCampTent } from '../levels/campTent';
 import { placeCemeteries } from '../levels/cemeteries';
 import { INHABITANTS, placeInhabitant } from '../levels/inhabitants';
@@ -133,6 +135,7 @@ import {
   type BranchPoint,
   type ShadowOval,
 } from './shadows';
+import { drawCello } from './cello';
 import { drawTent } from './tent';
 
 const TILE = 16;
@@ -368,7 +371,7 @@ const HIDING_SCENERY: readonly SceneryName[] = [
   'pillar',
 ];
 /** How far a piece sinks into the ground in the side view, which hides an uneven bottom, in pixels. */
-const SIDE_VIEW_SINK: Partial<Record<SceneryName, number>> = { tent: 8 };
+const SIDE_VIEW_SINK: Partial<Record<SceneryName, number>> = { tent: 8, cello: 1 };
 /** Size of the friend in the side view while the friend walks behind or in front of a pit. */
 const PIT_DETOUR_SCALE = { behind: 0.7, inFront: 1.2 };
 /** Distance over which the friend changes to that size at both ends of a pit, in pixels. */
@@ -2602,6 +2605,7 @@ export class MainScene extends Phaser.Scene {
     const names = [
       ...FIXED_SCENERY.map(({ frame }) => frame),
       ...(Object.keys(WORLD.sceneryCounts) as SceneryName[]),
+      'cello' as const,
       ...(WORLD.neighborhoods ? (['repairedHouse'] as const) : []),
     ];
     const areas = names.map((name) => SCENERY_FRAMES[name]);
@@ -2639,6 +2643,7 @@ export class MainScene extends Phaser.Scene {
     }
     context.putImageData(pixels, 0, 0);
     drawTent(context, SCENERY_FRAMES.tent.x, SCENERY_FRAMES.tent.y, share);
+    drawCello(context, SCENERY_FRAMES.cello.x, SCENERY_FRAMES.cello.y, share);
     texture.refresh();
     for (const name of names) {
       const { x, y, width: areaWidth, height: areaHeight } = SCENERY_FRAMES[name];
@@ -2678,7 +2683,10 @@ export class MainScene extends Phaser.Scene {
       const pieces = [...camp, ...repairHouses(this.sceneryGroups, `${this.seed}/repairs`)];
       this.scenery = [...placements, ...pieces].map((placement) => this.createSceneryPiece(placement));
       seedRandom(`${this.seed}/fences`);
-      for (const placement of scatterFenceRows(MAP_SIZE, TILE, terrain, placements, groups)) {
+      const fences = scatterFenceRows(MAP_SIZE, TILE, terrain, placements, groups);
+      const scenery = [...placements, ...groups, ...fences];
+      const cello = placeCampCello(TILE, LANE_HEIGHT, terrain, camp, scenery);
+      for (const placement of [...fences, ...cello]) {
         this.scenery.push(this.createSceneryPiece(placement));
       }
     }
@@ -2699,6 +2707,11 @@ export class MainScene extends Phaser.Scene {
       zones: this.createSceneryBases(placement),
       shadow: this.createShadow(
         `shadow-${placement.frame}`,
+        SCENERY_SHADOWS[placement.frame]?.map((oval) => ({
+          ...oval,
+          // A little to the right, away from the light.
+          x: oval.x + SHADOW_SHIFT - middle,
+        })) ??
         SCENERY_BASES[placement.frame].map(({ x, width, depth }) => ({
           // Wider than the base, and a little to the right, away from the light.
           x: x + width / 2 + SHADOW_SHIFT - middle,
